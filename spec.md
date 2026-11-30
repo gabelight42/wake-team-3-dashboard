@@ -234,3 +234,10 @@ Expected values were checked against the live database on 2026-11-30, for the ye
 - Forecasting next year's fuel prices
 - Plant-level operations (outages, efficiency)
 - Any view that doesn't support a decision above
+- Energy sources that are not purchased fuel (nuclear, hydro, wind, solar): the database records fuel purchases only
+- Years before 2015: the fuel data starts in 2015
+- Outside data (market price feeds, weather, anything not in `meridian_power`); the only outside number is Finance's total fuel spend, entered once
+- Merging related supplier names by guesswork (for example "arch" and "arch coal sales"); the page states this as a limit instead
+- A what-if or scenario tool (for example "shift 20% of coal contracts to spot"): the dashboard shows estimated savings under the 10% rule (AC-30) and nothing that depends on untested assumptions about how prices would react
+- Naming specific replacement suppliers: the data shows who delivered, not who else could (AC-23); the recommendation boxes say whether and where to look
+- Downloads, exports and emailed alerts or updates: Billy Bob presents from the screen, and the browser's own print-to-PDF covers handing someone a copy
