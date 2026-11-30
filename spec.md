@@ -13,7 +13,45 @@
 
 ## Framed questions
 
-*Carried over from the approved draft, unchanged. Step 2 will turn these into numbered, answerable questions.*
+### Numbered questions (accepted in step 2)
+
+**Concern: where the money goes (R1)**
+1. Which fuels account for the largest share of total fuel spend and of energy bought, for the selected years and states?
+2. Which 10 state-and-fuel combinations carry the most spend, and what share of total spend do they make up together?
+3. Where is Meridian paying the most above the going rate for a fuel? For each state and fuel, the gap between its cost per unit of energy and the volume-weighted average for that fuel, times the energy bought. This shows where to look first, not a guaranteed saving (transport costs and location can explain part of a gap).
+
+**Concern: test the leadership claims (R2)**
+4. Has natural gas overtaken coal as Meridian's largest source of energy (share of MMBtu bought)? In which years did it happen, and does it hold in each state?
+5. For each fuel, is the cost per unit of energy ($/MMBtu) higher or lower than in 2015, overall and in each state?
+6. Is Meridian's blended cost per unit of energy across all fuels falling? How much of the change comes from each fuel's price and how much from the shift in which fuels it buys?
+
+Trends run 2015–2024; 2025 is a partial year and is shown separately, labelled year-to-date.
+
+**Concern: supplier concentration (R3)**
+7. Which suppliers deliver the most fuel energy, and what share do the top 5 hold, overall and for each fuel?
+8. How concentrated is each fuel's supplier base (HHI, the sum of each supplier's squared percentage share), by fuel and by state, and is it rising or falling since 2015?
+9. If the largest supplier of each fuel had a bad year, how much energy and spend would be affected, and which plants get more than half their fuel from that one supplier? The data shows who delivered, not who else could have, so this shows exposure only and the page says so.
+
+**Concern: contract vs. spot (R4)**
+10. Is the cost per unit of energy lower on contract than on spot, for each fuel and each year 2015–2024 (volume-weighted)?
+11. Which plant-and-fuel combinations paid more on contract than on spot in the same year, and by how much per unit of energy? Only plants that bought both ways for that fuel in that year are compared.
+12. What would Meridian have saved in 2024 by buying those contract volumes at the same plant's spot price, and how much did spot prices swing from year to year compared with contract prices (the price risk of moving to spot)?
+
+Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are shown on their own and left out of the comparison. Deliveries with no contract label are reported as unknown. These code meanings are assumed and still need confirming.
+
+**Concern: fuel cost vs. customer prices (R5)**
+13. In each state, how have fuel cost per unit of energy and the average customer electricity price (revenue ÷ MWh sold) changed since 2015 (2015 = 100), year by year through 2024?
+14. In which states do the two move together most closely, and in which least?
+15. In the years when a state's fuel cost fell, how often did its customer price also fall?
+
+The page states that this shows association only (customer prices also depend on regulation, taxes and other costs), that a plant's fuel cost belongs to the state where the plant sits while its power may be sold elsewhere, and that customer data ends in 2024. "States we serve" is not defined in the database; for now it means every state with fuel data.
+
+**Concern: the numbers tie out (R6)**
+16. How does the dashboard's total fuel spend compare with Finance's total for the same years, and what is the difference? *Waiting on Finance's figure and the scope it covers; it is not in the database.*
+17. What makes up any difference, line by line with dollar amounts (for example deliveries with no cost reported, deliveries missing a contract label or supplier, the part-year 2025 data)?
+18. What can't be known from the data, and how much spend and energy does each gap affect?
+
+### Requirements carried over from the approved draft (unchanged)
 
 ### R1 — Where the money goes
 Shows which fuels and which states drive fuel spend.
