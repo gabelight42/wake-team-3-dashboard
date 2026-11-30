@@ -4,7 +4,7 @@
 **Decision:** Set next year's fuel buying plan before the annual budget review: which fuels to lean on, how much to lock into long-term contracts vs. buy on the spot market, and whether to bring in new suppliers.
 
 **Database:** `meridian_power` on the course server
-**Status:** Draft. Needs Spec Lead approval (see `ROLES.md`)
+**Status:** Approved by Scott Robinson (Spec Lead), 2026-11-30
 
 ---
 
