@@ -154,7 +154,18 @@ Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu
 
 ## Screens and interactions
 
-*Step 4 will place each framed question on a screen and list its filters.*
+| # | Screen | Questions | Filters | Notes |
+|---|---|---|---|---|
+| 1 | Where the money goes | 1, 2, 3 | year, state, fuel | Top tiles show spend, energy and price per MMBtu (M1–M3). |
+| 2 | Gas vs. coal, and prices | 4, 5, 6 | year range (2015–2024), state, fuel | Trends need a range, so the single-year filter is a start and end year. |
+| 3 | Suppliers | 7, 8, 9 | year, state, fuel | The Unattributed line is always shown separately. |
+| 4 | Contract vs. spot | 10, 11, 12 | year, state, fuel | Opens on 2024. The 10% rule is stated on screen. |
+| 5 | Fuel cost vs. customer prices | 13, 14, 15 | year range (2015–2024), state, customer class | All fuels blended, so no fuel filter. States "association only." |
+| 6 | Do the numbers tie out | 16, 17, 18 | year, state, fuel | The comparison with Finance's figure shows only when no state or fuel filter is on, because Finance's number is a total; with a filter on, the screen shows the dashboard figure and the bridge lines only. |
+
+Every screen ends with a "What we'd change & why" box tied to the numbers shown (G5), carries a line stating how much spend or energy is affected by missing data (G4), and labels 2025 as year-to-date wherever it appears. Screen order and layout are decided in the design step.
+
+Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a year range instead of a single year; screen 5 adds a customer-class filter and has no fuel filter; screen 6 hides the Finance comparison when a state or fuel filter is on.
 
 - **G5 — Says what to change.** Every page ends with a "What we'd change & why" statement tied to the numbers shown.
 - **G6 — Filters.** Viewers can filter by year, state, and fuel type. Filters apply to every figure on the page.
