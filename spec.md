@@ -5,7 +5,7 @@
 
 ## Stakeholder and decision
 
-**Reader:** Billy Bob, Director of Fuel Procurement, Meridian Power. He opens the dashboard before the annual budget review.
+**Reader:** Billy Bob, Director of Fuel Procurement, Meridian Power. He opens the dashboard before the annual budget review. He is the only user, but he will use it to explain the plan to others, so every screen must stand on its own and make the "what to change and why" easy to repeat out loud.
 
 **Decision:** Set next year's fuel buying plan before the annual budget review: which fuels to lean on, how much to lock into long-term contracts vs. buy on the spot market, and whether to bring in new suppliers.
 
