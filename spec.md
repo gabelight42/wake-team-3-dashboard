@@ -140,7 +140,7 @@ Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is 
 *Step 3 will list each table and the columns used. Findings so far from a read-only check of `meridian_power` (2026-11-30), to be confirmed in step 3:*
 
 - **Main table:** `fuel_receipt`, one fuel delivery to one plant in one month, with its cost. Customer prices come from `retail_sales` (revenue and MWh sold by state, year, customer class).
-- **Years:** fuel purchases cover 2015–2025. 2025 is a partial year (`data_maturity` = `incremental_ytd`). Customer sales cover 2015–2024.
+- **Years:** fuel purchases cover 2015–2025. 2025 covers January to November only (`data_maturity` = `incremental_ytd`). Customer sales cover 2015–2024.
 - **Contract labels** in `contract_type_code`: `C`, `S`, `NC`, `T`, and 23 rows with none. Their meanings (contract, spot, new contract, tolling) fit the expiry dates in the data but come from general knowledge of this kind of data; still to be confirmed with Billy Bob or the course team.
 - **Missing cost:** about 1,000–3,600 deliveries a year have no `total_fuel_cost` (29,335 in all, 7.8%).
 - **Still open:** the Finance figure is not in the database and must come from outside. Which states Meridian serves is not stated in the database (fuel data covers 49 states, customer data 51); for now it means every state with fuel data.
@@ -172,7 +172,63 @@ Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a ye
 
 ## Acceptance criteria
 
-*Step 5 will add numbered AC-1, AC-2, … statements.*
+Expected values were checked against the live database on 2026-11-30, for the year and filters stated in each line. IDs are never reused.
+
+### Screen 1 — Where the money goes
+- **AC-1** (question 1): Given year 2024 with no other filter, when the screen opens, then the tiles show spend of $53.889B, energy bought of 20.891B MMBtu, and cost of $2.699 per MMBtu (priced deliveries only, 19.967B MMBtu).
+- **AC-2** (question 1): Given 2024, when spend by fuel is shown, then natural gas is $37.551B (69.7%), coal $15.664B (29.1%), petroleum $0.594B (1.1%) and petroleum coke $0.079B (0.1%); by energy, gas is 67.9%, coal 31.8%, petroleum 0.2% and petroleum coke 0.1%.
+- **AC-3** (question 1): Given any filter selection, when spend by fuel is shown, then the fuel amounts add up exactly to the spend tile and the shares add up to 100%.
+- **AC-4** (question 2): Given 2024, when the top 10 state-and-fuel combinations are ranked, then the list is TX gas $5,479.3M (10.2%), FL gas $5,111.6M (9.5%), CA gas $2,213.8M (4.1%), PA gas $2,099.3M (3.9%), NC gas $1,990.5M (3.7%), LA gas $1,617.9M (3.0%), TX coal $1,456.8M (2.7%), OH gas $1,419.8M (2.6%), VA gas $1,411.8M (2.6%), NY gas $1,332.0M (2.5%), and the running total after the tenth is 44.8%.
+- **AC-5** (question 2): Given 2024, when the cumulative share is shown, then the page states that 13 of 127 combinations make up half of spend and 35 make up 80%.
+- **AC-6** (question 3): Given 2024, when the biggest above-the-going-rate combinations are ranked, then the top five are FL gas ($3.64 vs. $2.77, $1,223.2M), NC gas ($4.72 vs. $2.77, $823.8M), CA gas ($3.99 vs. $2.77, $678.2M), NC coal ($4.50 vs. $2.47, $327.3M) and GA coal ($4.14 vs. $2.47, $278.2M).
+- **AC-7** (question 3): Given 2024, when the total is shown, then it is $5,599.8M across 55 combinations, labelled "where to look first, not a guaranteed saving."
+- **AC-8** (questions 1–3): Given 2024, when the screen is shown, then it states that 0.924B MMBtu (4.4%) of energy bought has no cost reported.
+- **AC-9** (questions 1–3): Given 2024 with state = TX and fuel = coal, when the screen is shown, then every figure covers only that selection and spend is $1,456.8M.
+
+### Screen 2 — Gas vs. coal, and prices
+- **AC-10** (question 4): Given 2015–2024 with all states, when each fuel's share of energy is shown by year, then natural gas rises from 41.1% (2015) to 67.9% (2024) and coal falls from 57.9% to 31.8%.
+- **AC-11** (question 4): Given the same selection, when the page names the year gas overtook coal, then it says 2018 (gas 50.7%, coal 48.5%), and gas stays ahead in every year after.
+- **AC-12** (question 4): Given 2015 and 2024 compared by state, when the state counts are shown, then gas leads coal in 19 of 49 states in 2015 and 33 in 2024; coal still leads in 15 states in 2024 and 1 state has neither.
+- **AC-13** (question 5): Given 2015 and 2024, when the price per MMBtu by fuel is shown, then coal goes $2.222 → $2.467 (up), natural gas $3.264 → $2.769 (down), petroleum $12.242 → $19.239 (up) and petroleum coke $1.836 → $2.961 (up).
+- **AC-14** (question 5): Given the state view, when states are compared between 2015 and 2024, then the gas price is lower in 38 of the 47 states that have both years (higher in 8), and the coal price is higher in 25 of the 35 states that have both years (lower in 9).
+- **AC-15** (question 6): Given 2015 and 2024, when the blended price is shown, then it goes $2.669 → $2.699 (up $0.030); the price effect is –$0.023 and the fuel-mix effect is +$0.053, and the two add exactly to the +$0.030 total.
+- **AC-16** (questions 4–6): Given 2025 selected, when the trends are shown, then 2025 appears separately labelled year-to-date and is not in any trend line; given any state selected, each year's fuel shares add up to 100%.
+
+### Screen 3 — Suppliers
+- **AC-17** (question 7): Given 2024, when the supplier ranking is shown, then "Unattributed spot gas" appears as its own line at 9.3% of all energy (20.891B MMBtu), and the ranking uses the 18.951B MMBtu delivered by named suppliers.
+- **AC-18** (question 7): Given 2024, when the top five named suppliers are shown, then they are Peabody Coal Sales 5.22%, Calpine Energy 3.04%, Alliance Coal 2.73%, Florida Gas 2.66% and Kinder Morgan 2.39%, and the top-5 headline is 16.05%.
+- **AC-19** (question 7): Given 2024, when the top-5 share is shown by fuel, then it is coal 37.5%, natural gas 17.8%, petroleum 54.1% and petroleum coke 100% (only 4 suppliers).
+- **AC-20** (question 8): Given 2024 and 2015, when the concentration score (HHI) is shown by fuel, then 2024 is coal 443, gas 141, petroleum 998 and petroleum coke 6,688, against 2015 values of 391, 129, 419 and 1,149.
+- **AC-21** (question 8): Given the same selection, when the trend is shown, then concentration is higher in 2024 than in 2015 for all four fuels, and the page notes that the number of named suppliers fell for coal (362 → 178), petroleum (212 → 152) and petroleum coke (12 → 4).
+- **AC-22** (question 9): Given 2024, when the "bad year" test is shown, then the largest named supplier per fuel and its exposure are coal Peabody Coal Sales 988M MMBtu and $1,982M, gas Calpine Energy 577M MMBtu and $1,213M, petroleum Tesoro 13M MMBtu and $6M, and petroleum coke Koch Carbon 21M MMBtu and $63M.
+- **AC-23** (question 9): Given 2024, when plants dependent on one supplier are listed, then the plants where one named supplier delivers more than half of that fuel's named energy are coal 152 of 200, gas 640 of 731, petroleum 250 of 257 and petroleum coke 4 of 4, and the page states that this excludes Unattributed energy and shows exposure only.
+- **AC-24** (questions 7–9): Given any state or fuel filter, when supplier figures are shown, then Unattributed energy is excluded from the top-5 share and HHI and shown on its own line.
+
+### Screen 4 — Contract vs. spot
+- **AC-25** (question 10): Given 2024 with all states, when contract and spot price per MMBtu are shown by fuel, then coal is $2.486 contract vs. $2.276 spot, natural gas $2.778 vs. $2.772, petroleum $19.681 vs. $18.510 and petroleum coke $2.963 vs. $2.359; contract costs more than spot for all four fuels, gas by under a cent.
+- **AC-26** (question 10): Given 2015–2024, when the years are counted in which contract was cheaper than spot, then it is coal 5 of 10, gas 2 of 10, petroleum 1 of 10 and petroleum coke 9 of 10.
+- **AC-27** (question 10): Given any selection, when contract and spot are compared, then tolling agreements (`T`) and deliveries with no contract label are left out of the comparison and shown on their own lines.
+- **AC-28** (question 11): Given 2024 with the 10% rule, when same-plant comparisons are counted, then there are 62 and contract costs more in 31 of them; the page states the 10% rule.
+- **AC-29** (question 11): Given 2024, when the biggest cases are listed, then the top five by dollars are H L Spurlock (KY, coal) $3.11 vs. $2.55, Cumberland (TN, coal) $3.34 vs. $2.20, E C Gaston (AL, coal) $6.66 vs. $5.61, Williams (SC, coal) $4.81 vs. $4.06 and CPV Towantic Energy Center (CT, gas) $3.92 vs. $2.87.
+- **AC-30** (question 12): Given 2024, when the estimated saving is shown, then the total is $153.6M across the 31 plants, the top five being $35.4M, $22.9M, $19.8M, $11.2M and $10.2M in the order of AC-29; over 2015–2024 the same method gives $2,310.5M across 574 comparisons.
+- **AC-31** (question 12): Given 2015–2024, when price swings are shown, then the year-over-year swing (standard deviation of % change) for contract vs. spot is coal 6.4% vs. 22.9%, gas 48.2% vs. 51.0%, petroleum 30.7% vs. 26.4% and petroleum coke 39.5% vs. 43.5%, and the page says spot carries price risk, most clearly for coal.
+
+### Screen 5 — Fuel cost vs. customer prices
+- **AC-32** (question 13): Given 2015–2024 with all states and all classes, when the national picture is shown, then the average customer price goes $103.47 → $124.58 per MWh (+20.4%) while the blended fuel cost goes $2.669 → $2.699 per MMBtu (+1.1%); across the 47 states with both measures in all ten years, the middle state's 2024 index (2015 = 100) is 104.2 for fuel cost and 121.4 for customer price.
+- **AC-33** (question 13): Given the state view, when TX and FL are selected, then 2024 shows TX fuel-cost index 85.1 against customer-price index 112.1, and FL 89.3 against 119.4.
+- **AC-34** (question 14): Given 2015–2024, when states are ranked by how closely fuel cost and customer price move together, then 46 states can be scored, 33 are positive, 18 are 0.5 or higher and 13 are negative; the strongest are KY 0.97, HI 0.96 and TN 0.92 and the weakest are WY –0.59, NE –0.58 and OH –0.55; the page labels this "indicative: nine yearly changes per state" and lists the states that can't be scored.
+- **AC-35** (question 15): Given 2015–2024, when the fall-together rate is shown, then in 100 of 223 state-years where fuel cost fell, customer price also fell (44.8%); of the 20 states whose fuel cost was lower in 2024 than in 2015, customer price was higher in 19.
+- **AC-36** (questions 13–15): Given any selection, when the screen is shown, then it states "association only," lists the states with no fuel data or an incomplete series (DC and Vermont have customer data but no fuel data), shows no 2025 because customer data ends in 2024, and recomputes both lines for a single class when one is chosen.
+
+### Screen 6 — Do the numbers tie out
+- **AC-37** (question 16): Given 2024 and a Finance figure supplied for 2024, when the comparison is shown, then it displays the dashboard's $53.889B, Finance's figure, and the difference (dashboard minus Finance). *Waiting on Finance's figure:* until one is supplied, the page says "Finance figure not yet supplied" and shows no gap.
+- **AC-38** (question 16): Given a state or fuel filter is on, when the screen is shown, then the Finance comparison is hidden and only the dashboard figure and the bridge lines appear.
+- **AC-39** (question 17): Given 2024, when the bridge lines are shown, then they include unpriced deliveries (1,625 deliveries, 924M MMBtu, estimated value about $2,769M, labelled an estimate, making about $56.658B all-in), negative costs (66 deliveries netting –$23.7M, plus 74 zero entries, both already inside the $53.889B), no contract label (2 deliveries, 0.8M MMBtu) and unclassified fuel (0).
+- **AC-40** (question 17): Given 2024, when scope differences are shown, then 2025 appears as January to November 2025 with 19,691 deliveries and $56.384B, labelled year-to-date and kept out of full-year totals, and tolling agreements show $2.463B (1,420 deliveries), included in total spend but outside the contract-vs-spot comparison.
+- **AC-41** (question 18): Given 2024, when the limitations note is shown, then it states the unpriced share of energy by fuel (natural gas 4.4%, coal 4.3%, petroleum 37.0%, petroleum coke 0%), the Unattributed supplier amount ($4.963B of spend, 9.3% of energy), and that customer prices leave out about 18% of revenue; each line names the screens it affects, and under any filter each line is recomputed or says "cannot be known."
+
+### Every screen
+- **AC-42** (all questions, rule G5): Given any of the six screens, when it is shown, then it ends with a "What we'd change & why" box that cites at least one figure shown on that screen.
 
 ## Out of scope
 - Forecasting next year's fuel prices
