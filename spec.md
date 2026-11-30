@@ -137,7 +137,7 @@ Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is 
 
 ## Data sources
 
-*Step 3 will list each table and the columns used. Findings so far from a read-only check of `meridian_power` (2026-11-30), to be confirmed in step 3:*
+*Tables and columns used are listed below. Findings from read-only checks of `meridian_power` (2026-11-30):*
 
 - **Main table:** `fuel_receipt`, one fuel delivery to one plant in one month, with its cost. Customer prices come from `retail_sales` (revenue and MWh sold by state, year, customer class).
 - **Years:** fuel purchases cover 2015–2025. 2025 covers January to November only (`data_maturity` = `incremental_ytd`). Customer sales cover 2015–2024.
