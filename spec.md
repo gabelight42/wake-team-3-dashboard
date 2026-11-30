@@ -1,7 +1,7 @@
 # Spec: Meridian Power Fuel Procurement Dashboard
 
 **Database:** `meridian_power` on the course server
-**Status:** Approved by Scott Robinson (Spec Lead), 2026-11-30. Reorganized onto the dashkit headings on the `spec` branch; wording of the approved requirements is unchanged.
+**Status:** Approved by Scott Robinson (Spec Lead), 2026-11-30. Reorganized onto the dashkit headings; wording of the approved requirements is unchanged. Data Lead proposals D3–D6 (`briefs/data-review-decisions.md`) accepted by the Spec Lead on 2026-11-30 and folded in; D1 and D2 matched the spec.
 
 ## Stakeholder and decision
 
@@ -25,7 +25,7 @@
 5. For each fuel, is the cost per unit of energy ($/MMBtu) higher or lower than in 2015, overall and in each state?
 6. Is Meridian's blended cost per unit of energy across all fuels falling? How much of the change comes from each fuel's price and how much from the shift in which fuels it buys?
 
-Trends run 2015–2024; 2025 is a partial year and is shown separately, labelled year-to-date.
+Trends run 2015–2024; 2025 (January to November, preliminary) is not part of the trend screens; the single-year screens (1, 3, 4 and 6) can show it, labelled "Partial: Jan–Nov, preliminary."
 
 **Concern: supplier concentration (R3)**
 7. Which suppliers deliver the most fuel energy, and what share do the top 5 hold, overall and for each fuel?
@@ -37,7 +37,7 @@ Trends run 2015–2024; 2025 is a partial year and is shown separately, labelled
 11. Which plant-and-fuel combinations paid more on contract than on spot in the same year, and by how much per unit of energy? Only plants that bought both ways for that fuel in that year are compared.
 12. What would Meridian have saved in 2024 by buying those contract volumes at the same plant's spot price, and how much did spot prices swing from year to year compared with contract prices (the price risk of moving to spot)?
 
-Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are shown on their own and left out of the comparison. Deliveries with no contract label are reported as unknown. These code meanings are assumed and still need confirming.
+Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are shown as a third group beside contract and spot in the fuel-level comparison (question 10), with a note that Meridian did not choose that price and that about a quarter of tolling deliveries have no cost reported; tolling is left out of the same-plant comparisons and the savings estimate (questions 11 and 12). Deliveries with no contract label are reported as unknown. These code meanings are assumed and still need confirming.
 
 **Concern: fuel cost vs. customer prices (R5)**
 13. In each state, how have fuel cost per unit of energy and the average customer electricity price (revenue ÷ MWh sold) changed since 2015 (2015 = 100), year by year through 2024?
@@ -47,7 +47,7 @@ Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are 
 The page states that this shows association only (customer prices also depend on regulation, taxes and other costs), that a plant's fuel cost belongs to the state where the plant sits while its power may be sold elsewhere, and that customer data ends in 2024. "States we serve" is not defined in the database; for now it means every state with fuel data.
 
 **Concern: the numbers tie out (R6)**
-16. How does the dashboard's total fuel spend compare with Finance's total for the same years, and what is the difference? *Waiting on Finance's figure and the scope it covers; it is not in the database.*
+16. What is the dashboard's total fuel spend for the selected filters, and how can Billy Bob check it against Finance's figure for the same years and scope? *Finance's figure is not in the database and is not on the dashboard; the page tells him what to compare and what could explain a difference.*
 17. What makes up any difference, line by line with dollar amounts (for example deliveries with no cost reported, deliveries missing a contract label or supplier, the part-year 2025 data)?
 18. What can't be known from the data, and how much spend and energy does each gap affect?
 
@@ -89,7 +89,7 @@ Checks whether fuel costs show up in what customers pay in the states Meridian s
 
 ### R6 — Reconciliation
 Prevents a repeat of last year's argument over the total.
-- **R6.1** Dashboard total fuel spend vs. the Finance figure, and the difference.
+- **R6.1** Dashboard total fuel spend for the selected filters, with a note on comparing it with Finance's figure (amended by decision D6: Finance's figure is not held by the dashboard, so no difference is calculated).
 - **R6.2** A bridge listing what makes up any difference (e.g., rows with withheld cost, excluded plants, scope or timing differences), with amounts.
 - **R6.3** A data-limitations note listing what can't be known and which requirements it affects.
 
@@ -116,8 +116,9 @@ All figures are confirmed against `meridian_power` by read-only queries (2026-11
 | M15 Indexed change (2015 = 100) | a state's yearly M3 (all fuels) and yearly M10, each ÷ its own 2015 value × 100 | one row per state × year (2015–2024) | state, customer class (M10 only) | M3 columns, M10 columns |
 | M16 Co-movement | per state, the correlation of the year-over-year % changes in M3 and in M10, 2015–2024 (nine changes per state, labelled "indicative") | one row per state | customer class | M15 |
 | M17 Fall-together rate (%) | years in which the state's M3 fell and its M10 also fell ÷ years in which its M3 fell | one row per state | customer class | M15 |
-| M18 Finance gap ($) | M1 for the same years and scope − Finance's total fuel spend | one row per year, and overall | year | M1; Finance's figure is not in the database and must be supplied (open item) |
+| M18 Total to check against Finance ($) | M1 for the selected filters, shown with the list of known reasons it could differ from Finance's figure (M19); no Finance figure is held or entered | one row per year, and overall | year, state, fuel type | M1, M19 |
 | M19 Bridge lines | listed with amounts: unpriced deliveries (count, MMBtu, and an estimated value at that fuel's weighted price for the year, labelled as an estimate); zero and negative cost entries (net $); 2025 part-year; unlabelled contracts; Unattributed supplier energy; unclassified fuel | one row per bridge line | year, state, fuel type | `fuel_receipt.total_fuel_cost`, `.fuel_received_units`, `.fuel_mmbtu_per_unit`, `.contract_type_code`, `.supplier_name`, `.fuel_group_code`, `.data_maturity`, `.report_date` |
+| M20 Same months, same plants | M1, M2 and M3 computed only on January–November of each year and only for plants with at least one delivery in January–November of both years being compared; the plants included and left out are listed | one row per plant, summed to the grouping shown | year (2025 vs. an earlier year), state, fuel type | `fuel_receipt.plant_id`, `.report_date`, plus M1–M3 columns |
 
 Customer price uses bundled service only (energy and delivery sold together), which every state reports. In the 20 states that also report "energy" and "delivery" separately, those rows are left out because the two halves of one sale have overlapping volumes and summing them would understate price. In 2023 this leaves out about 18% of revenue ($90B of $498B); the limitations note says so. All positive revenue has a matching energy figure, so no usable revenue is dropped; about 41% of rows are empty placeholders. The default is all classes combined, with a customer-class selector (residential, commercial, industrial) on the fuel-vs-customer-price screen only. Of the five classes in the table, transportation is tiny ($7.5B in total) and "other" is empty. DC and Vermont have customer data but no fuel data.
 
@@ -125,14 +126,14 @@ Supplier means `supplier_name` lowercased with spacing and punctuation tidied (2
 
 "Fuel" everywhere means `fuel_group_code`: natural gas, coal, petroleum, and petroleum coke as its own small group (about $1.8B). Coal therefore means coal only. The 5 deliveries with no group (no cost reported) are shown as "Unclassified" in the limitations note.
 
-Contract–spot check (2015–2024): of 1,489 same-plant comparisons, 795 show contract costing more; the 10% rule keeps 1,083 comparisons, 574 of them with contract costlier, for about $2.3B of estimated saving summed over the ten years. Without a guard the total would be $5.0B, so the guard is stated on the page. Tolling (`T`) is shown on its own and left out of these comparisons; deliveries with no label are reported as unknown. The code meanings fit the data: `C` averages 2.6 years to expiry, `NC` 1.7 years, `S` almost never has an expiry date.
+Contract–spot check (2015–2024): of 1,489 same-plant comparisons, 795 show contract costing more; the 10% rule keeps 1,083 comparisons, 574 of them with contract costlier, for about $2.3B of estimated saving summed over the ten years. Without a guard the total would be $5.0B, so the guard is stated on the page. Tolling (`T`) is shown as a third group in the fuel-level comparison and left out of the same-plant comparisons (M4, M5) and the savings estimate, because a plant cannot simply switch a tolling deal to spot; deliveries with no label are reported as unknown. The code meanings fit the data: `C` averages 2.6 years to expiry, `NC` 1.7 years, `S` almost never has an expiry date.
 
 Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is $665.3B; cost equals units × heat content × price per unit on every priced delivery. The volume-weighted price is $3.09 per MMBtu; a simple mean of rows would give $14.13, which is why M3 is weighted. 29,335 deliveries (7.8%, 21.1 billion MMBtu or about 9% of energy) have no cost reported; for oil 31.8% of energy is unpriced. The unpriced energy is shown on the page as "MMBtu with no cost reported" (G4).
 
 ### Rules for every figure
 - **G1 — Fair comparison.** Every comparison across fuels uses cost per unit of energy ($/MMBtu). Quantities are converted to MMBtu using heat content. No figure compares $/ton to $/Mcf.
 - **G2 — Weighted averages.** Every average cost is weighted by volume (total $ ÷ total MMBtu), never a simple mean of rows.
-- **G3 — Ties out.** Total fuel spend on the dashboard matches the Finance figure for the same scope, or the page shows the gap and what explains it.
+- **G3 — Ties out.** Total fuel spend on the dashboard is the sum of its own pieces on every screen, and the page lists what could make it differ from Finance's figure for the same scope, with amounts (amended by decision D6: the dashboard does not hold Finance's figure).
 - **G4 — Says what can't be known.** Where data is missing, withheld, or unattributable (e.g., cost not reported, supplier unknown), the affected figure says so on the page and shows how much spend or volume is affected.
 
 ## Data sources
@@ -143,7 +144,7 @@ Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is 
 - **Years:** fuel purchases cover 2015–2025. 2025 covers January to November only (`data_maturity` = `incremental_ytd`). Customer sales cover 2015–2024.
 - **Contract labels** in `contract_type_code`: `C`, `S`, `NC`, `T`, and 23 rows with none. Their meanings (contract, spot, new contract, tolling) fit the expiry dates in the data but come from general knowledge of this kind of data; still to be confirmed with Billy Bob or the course team.
 - **Missing cost:** about 1,000–3,600 deliveries a year have no `total_fuel_cost` (29,335 in all, 7.8%).
-- **Still open:** the Finance figure is not in the database and must come from outside. Which states Meridian serves is not stated in the database (fuel data covers 49 states, customer data 51); for now it means every state with fuel data.
+- **Still open:** which states Meridian serves is not stated in the database (fuel data covers 49 states, customer data 51); for now it means every state with fuel data. Finance's total fuel spend is not in the database and is not on the dashboard (decision D6).
 
 | Table | Columns used | Used for |
 |---|---|---|
@@ -161,11 +162,11 @@ Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu
 | 3 | Suppliers | 7, 8, 9 | year, state, fuel | The Unattributed line is always shown separately. |
 | 4 | Contract vs. spot | 10, 11, 12 | year, state, fuel | Opens on 2024. The 10% rule is stated on screen. |
 | 5 | Fuel cost vs. customer prices | 13, 14, 15 | year range (2015–2024), state, customer class | All fuels blended, so no fuel filter. States "association only." |
-| 6 | Do the numbers tie out | 16, 17, 18 | year, state, fuel | The comparison with Finance's figure shows only when no state or fuel filter is on, because Finance's number is a total; with a filter on, the screen shows the dashboard figure and the bridge lines only. |
+| 6 | Do the numbers tie out | 16, 17, 18 | year, state, fuel | Shows the dashboard total, the note on comparing it with Finance's figure, and the bridge lines; all recomputed under any filter. |
 
-Every screen ends with a "What we'd change & why" box tied to the numbers shown (G5), carries a line stating how much spend or energy is affected by missing data (G4), and labels 2025 as year-to-date wherever it appears. Screen order and layout are decided in the design step.
+Every screen ends with a "What we'd change & why" box tied to the numbers shown (G5), carries a line stating how much spend or energy is affected by missing data (G4), and labels 2025 "Partial: Jan–Nov, preliminary" wherever it appears. Screen order and layout are decided in the design step.
 
-Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a year range instead of a single year; screen 5 adds a customer-class filter and has no fuel filter; screen 6 hides the Finance comparison when a state or fuel filter is on.
+Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a year range instead of a single year; screen 5 adds a customer-class filter and has no fuel filter; screen 6 shows the dashboard total, a note on comparing it with Finance's figure, and the bridge lines, all recomputed under any filter. Screens 1, 3, 4 and 6 also carry a "Same months, same plants" switch (M20), turned on by default whenever 2025 is selected, with the plant count and an expandable list of the plants included and left out. Reason: 2025 is missing plants as well as December (707 plants have reported so far against 953 in 2024 for January–November), so a raw comparison with 2024 misleads.
 
 - **G5 — Says what to change.** Every page ends with a "What we'd change & why" statement tied to the numbers shown.
 - **G6 — Filters.** Viewers can filter by year, state, and fuel type. Filters apply to every figure on the page.
@@ -192,7 +193,7 @@ Expected values were checked against the live database on 2026-11-30, for the ye
 - **AC-13** (question 5): Given 2015 and 2024, when the price per MMBtu by fuel is shown, then coal goes $2.222 → $2.467 (up), natural gas $3.264 → $2.769 (down), petroleum $12.242 → $19.239 (up) and petroleum coke $1.836 → $2.961 (up).
 - **AC-14** (question 5): Given the state view, when states are compared between 2015 and 2024, then the gas price is lower in 38 of the 47 states that have both years (higher in 8), and the coal price is higher in 25 of the 35 states that have both years (lower in 9).
 - **AC-15** (question 6): Given 2015 and 2024, when the blended price is shown, then it goes $2.669 → $2.699 (up $0.030); the price effect is –$0.023 and the fuel-mix effect is +$0.053, and the two add exactly to the +$0.030 total.
-- **AC-16** (questions 4–6): Given 2025 selected, when the trends are shown, then 2025 appears separately labelled year-to-date and is not in any trend line; given any state selected, each year's fuel shares add up to 100%.
+- **AC-16** (questions 4–6): Given screen 2 or 5, when the year range is chosen, then it runs 2015–2024 only and 2025 is neither selectable nor drawn in any trend line; given any state selected, each year's fuel shares add up to 100%.
 
 ### Screen 3 — Suppliers
 - **AC-17** (question 7): Given 2024, when the supplier ranking is shown, then "Unattributed spot gas" appears as its own line at 9.3% of all energy (20.891B MMBtu), and the ranking uses the 18.951B MMBtu delivered by named suppliers.
@@ -205,9 +206,9 @@ Expected values were checked against the live database on 2026-11-30, for the ye
 - **AC-24** (questions 7–9): Given any state or fuel filter, when supplier figures are shown, then Unattributed energy is excluded from the top-5 share and HHI and shown on its own line.
 
 ### Screen 4 — Contract vs. spot
-- **AC-25** (question 10): Given 2024 with all states, when contract and spot price per MMBtu are shown by fuel, then coal is $2.486 contract vs. $2.276 spot, natural gas $2.778 vs. $2.772, petroleum $19.681 vs. $18.510 and petroleum coke $2.963 vs. $2.359; contract costs more than spot for all four fuels, gas by under a cent.
-- **AC-26** (question 10): Given 2015–2024, when the years are counted in which contract was cheaper than spot, then it is coal 5 of 10, gas 2 of 10, petroleum 1 of 10 and petroleum coke 9 of 10.
-- **AC-27** (question 10): Given any selection, when contract and spot are compared, then tolling agreements (`T`) and deliveries with no contract label are left out of the comparison and shown on their own lines.
+- **AC-25** (question 10): Given 2024 with all states, when contract and spot price per MMBtu are shown by fuel, then coal is $2.486 contract vs. $2.276 spot, natural gas $2.778 vs. $2.772, petroleum $19.681 vs. $18.510 and petroleum coke $2.963 vs. $2.359; contract costs more than spot for all four fuels, gas by under a cent; tolling is shown beside them at $2.697 for gas (coal $3.622 and petroleum $21.984 rest on only 11 and 53 deliveries).
+- **AC-26** (question 10): Given 2015–2024, when the years are counted in which contract was cheaper than spot, then it is coal 5 of 10, gas 2 of 10, petroleum 1 of 10 and petroleum coke 9 of 10; tolling gas was cheaper than both contract and spot gas in 8 of 10 years.
+- **AC-27** (question 10): Given any selection, when contract and spot are compared, then tolling agreements (`T`) appear as a third group beside contract and spot in the fuel-level comparison, with a note that Meridian did not choose that price and that about a quarter (25.5%) of tolling deliveries have no cost reported; tolling is left out of the same-plant comparisons and the savings estimate; deliveries with no contract label are shown on their own line.
 - **AC-28** (question 11): Given 2024 with the 10% rule, when same-plant comparisons are counted, then there are 62 and contract costs more in 31 of them; the page states the 10% rule.
 - **AC-29** (question 11): Given 2024, when the biggest cases are listed, then the top five by dollars are H L Spurlock (KY, coal) $3.11 vs. $2.55, Cumberland (TN, coal) $3.34 vs. $2.20, E C Gaston (AL, coal) $6.66 vs. $5.61, Williams (SC, coal) $4.81 vs. $4.06 and CPV Towantic Energy Center (CT, gas) $3.92 vs. $2.87.
 - **AC-30** (question 12): Given 2024, when the estimated saving is shown, then the total is $153.6M across the 31 plants, the top five being $35.4M, $22.9M, $19.8M, $11.2M and $10.2M in the order of AC-29; over 2015–2024 the same method gives $2,310.5M across 574 comparisons.
@@ -221,14 +222,18 @@ Expected values were checked against the live database on 2026-11-30, for the ye
 - **AC-36** (questions 13–15): Given any selection, when the screen is shown, then it states "association only," lists the states with no fuel data or an incomplete series (DC and Vermont have customer data but no fuel data), shows no 2025 because customer data ends in 2024, and recomputes both lines for a single class when one is chosen.
 
 ### Screen 6 — Do the numbers tie out
-- **AC-37** (question 16): Given 2024 and a Finance figure supplied for 2024, when the comparison is shown, then it displays the dashboard's $53.889B, Finance's figure, and the difference (dashboard minus Finance). *Waiting on Finance's figure:* until one is supplied, the page says "Finance figure not yet supplied" and shows no gap.
-- **AC-38** (question 16): Given a state or fuel filter is on, when the screen is shown, then the Finance comparison is hidden and only the dashboard figure and the bridge lines appear.
+- **AC-37** (question 16): Given any selection, when the reconciliation screen is shown, then it shows the dashboard total for that selection (2024 with no filter: $53.889B, or about $56.658B all-in once the estimated value of unpriced deliveries is added, labelled an estimate) and the note "Compare this total with Finance's figure for the same years and scope before the review. Finance's number is not available to this dashboard."
+- **AC-38** (question 16): Given a state or fuel filter is on, when the screen is shown, then the total and every bridge line are recomputed for that selection and the Finance note stays on screen.
 - **AC-39** (question 17): Given 2024, when the bridge lines are shown, then they include unpriced deliveries (1,625 deliveries, 924M MMBtu, estimated value about $2,769M, labelled an estimate, making about $56.658B all-in), negative costs (66 deliveries netting –$23.7M, plus 74 zero entries, both already inside the $53.889B), no contract label (2 deliveries, 0.8M MMBtu) and unclassified fuel (0).
-- **AC-40** (question 17): Given 2024, when scope differences are shown, then 2025 appears as January to November 2025 with 19,691 deliveries and $56.384B, labelled year-to-date and kept out of full-year totals, and tolling agreements show $2.463B (1,420 deliveries), included in total spend but outside the contract-vs-spot comparison.
+- **AC-40** (question 17): Given 2024, when scope differences are shown, then 2025 appears as January to November 2025 with 19,691 deliveries and $56.384B, labelled "Partial: Jan–Nov, preliminary" and kept out of full-year totals, and tolling agreements show $2.463B (1,420 deliveries), included in total spend and shown as a third group in the fuel-level contract-vs-spot comparison, but outside the same-plant comparisons.
 - **AC-41** (question 18): Given 2024, when the limitations note is shown, then it states the unpriced share of energy by fuel (natural gas 4.4%, coal 4.3%, petroleum 37.0%, petroleum coke 0%), the Unattributed supplier amount ($4.963B of spend, 9.3% of energy), and that customer prices leave out about 18% of revenue; each line names the screens it affects, and under any filter each line is recomputed or says "cannot be known."
 
 ### Every screen
 - **AC-42** (all questions, rule G5): Given any of the six screens, when it is shown, then it ends with a "What we'd change & why" box that cites at least one figure shown on that screen.
+
+### 2025 comparison (screens 1, 3, 4 and 6)
+- **AC-43** (questions 1, 7, 10, 17): Given 2025 selected against 2024 with "Same months, same plants" on, when the tiles are shown, then 704 plants are included and, for January–November, spend goes $45.29B → $56.37B (+24.5%), energy bought 17.975B → 18.031B MMBtu (+0.3%) and cost per MMBtu $2.630 → $3.295 (+25.3%); with the switch off the page shows the raw January–November figures ($48.45B → $56.38B) labelled "plants differ between years."
+- **AC-44** (questions 1, 7, 10, 17): Given the same selection, when the plant list is expanded, then it shows the 249 plants that reported in January–November 2024 but not yet in 2025 (6.4% of that 2024 energy, $3.17B of spend) and notes 3 plants that are new in 2025.
 
 ## Out of scope
 - Forecasting next year's fuel prices
@@ -236,7 +241,7 @@ Expected values were checked against the live database on 2026-11-30, for the ye
 - Any view that doesn't support a decision above
 - Energy sources that are not purchased fuel (nuclear, hydro, wind, solar): the database records fuel purchases only
 - Years before 2015: the fuel data starts in 2015
-- Outside data (market price feeds, weather, anything not in `meridian_power`); the only outside number is Finance's total fuel spend, entered once
+- Outside data (market price feeds, weather, anything not in `meridian_power`), including Finance's figure: it is not on the dashboard, and the page tells Billy Bob what to compare it with
 - Merging related supplier names by guesswork (for example "arch" and "arch coal sales"); the page states this as a limit instead
 - A what-if or scenario tool (for example "shift 20% of coal contracts to spot"): the dashboard shows estimated savings under the 10% rule (AC-30) and nothing that depends on untested assumptions about how prices would react
 - Naming specific replacement suppliers: the data shows who delivered, not who else could (AC-23); the recommendation boxes say whether and where to look
