@@ -48,6 +48,142 @@ All numbers are 2024 with no filter, from the acceptance criteria in `spec.md`.
 | 5 | Customer price +20.4% · fuel cost +1.1% · fell together in 44.8% of years · 33 of 46 states move together |
 | 6 | Total $53.889B · about $56.658B all-in (estimate) · unpriced deliveries about $2,769M (estimate) · Unattributed spend $4.963B |
 
+### Drawings
+
+Every screen: the takeaway is computed from the data under the filters chosen;
+every section headline states its number; a missing-data line sits above the
+"What we'd change & why" box; 2025, where selectable, is labelled "Partial:
+Jan–Nov, preliminary". Numbers shown are 2024 with no filter.
+
+#### Screen 1 — Where the money goes
+
+```
+SIDEBAR                     | Natural gas is 69.7% of fuel spend; 10 state-and-fuel pairs carry
+Year        [2024 v]        | 44.8% of it, and $5.6B was paid above the going rate.
+State       [All    v]      |
+Fuel        [All    v]      | [Spend $53.889B] [Energy 20.891B MMBtu] [$2.699/MMBtu] [No cost 4.4%]
+[ ] Same months, same plants|
+    (on when 2025 chosen)   | Gas is 69.7% of spend and 67.9% of energy bought
+                            |   Q1 · percentage bars: spend | energy, by fuel
+                            | 10 state-and-fuel pairs make up 44.8% of spend
+                            |   Q2 · ranked bars, top 10 (13 pairs make half, 35 make 80%)
+                            | $5,599.8M paid above the going rate, led by FL gas ($1,223.2M)
+                            |   Q3 · ranked bars, top 10 · table of prices · "where to look
+                            |        first, not a guaranteed saving"
+                            | Missing data: 0.924B MMBtu (4.4%) has no cost reported
+                            | WHAT WE'D CHANGE & WHY: start price reviews with FL, NC and CA gas,
+                            |   $2.7B of the $5.6B above the going rate.
+```
+
+#### Screen 2 — Gas vs. coal, and prices
+
+```
+SIDEBAR                     | Gas overtook coal in 2018 and is now 67.9% of energy; the blended
+Start year  [2015 v]        | price rose 3 cents since 2015, all from the shift in fuel mix.
+End year    [2024 v]        |
+  (2015–2024 only)          | [Gas 67.9% vs 41.1%] [Coal 31.8% vs 57.9%] [Blended $2.699 vs $2.669]
+State       [All    v]      | [Gas ahead since 2018]
+Fuel        [All    v]      |
+                            | Gas has led coal every year since 2018 (50.7% vs 48.5%)
+                            |   Q4 · line of fuel share by year · table: gas leads in 33 states
+                            |        (19 in 2015)
+                            | Gas got 15% cheaper since 2015; coal, petroleum and coke rose
+                            |   Q5 · ranked bars of % change by fuel · table by state
+                            | Mix added $0.053, prices took away $0.023: net +$0.030
+                            |   Q6 · ranked bars: price effect, mix effect, total
+                            | Missing data: energy with no cost reported, by year
+                            | WHAT WE'D CHANGE & WHY: keep leaning on gas, which is cheaper than
+                            |   in 2015 in 38 of 47 states; question coal contracts in the 25
+                            |   states where coal rose.
+```
+
+#### Screen 3 — Suppliers
+
+```
+SIDEBAR                     | Concentration rose for all four fuels since 2015, and 1,046 of
+Year        [2024 v]        | 1,192 plant-and-fuel pairs get more than half from one supplier.
+State       [All    v]      |
+Fuel        [All    v]      | [Top-5 share 16.05%] [Unattributed 9.3%] [1,046 of 1,192 single-
+[ ] Same months, same plants| supplier] [Up in 4 of 4 fuels]
+                            |
+                            | The top 5 named suppliers hold 16.05%, led by Peabody (5.22%)
+                            |   Q7 · percentage bars, top 10 · "Unattributed spot gas 9.3%"
+                            |        on its own line
+                            | Petroleum coke is down to 4 suppliers (score 6,688)
+                            |   Q8 · line for coal, gas, petroleum, 2015–2024 · table of all
+                            |        four · note: named suppliers fell (coal 362 → 178)
+                            | If Peabody had a bad year, 988M MMBtu and $1,982M of coal is exposed
+                            |   Q9 · table: fuel, largest supplier, energy, spend, plants
+                            |        relying on one · "exposure only"
+                            | Missing data: Unattributed 9.3% of energy; similar names not merged
+                            | WHAT WE'D CHANGE & WHY: bring in a second supplier at plants that
+                            |   rely on one, starting with coal (152 of 200 plants).
+```
+
+#### Screen 4 — Contract vs. spot
+
+```
+SIDEBAR                     | Contract cost more than spot for all four fuels in 2024; buying 31
+Year        [2024 v]        | plants' contract volumes at spot would have saved about $153.6M.
+State       [All    v]      |
+Fuel        [All    v]      | [Contract costlier 31 of 62] [Saving $153.6M] [$2,310.5M over 10
+[ ] Same months, same plants| years] [Coal spot swing 22.9% vs 6.4%]
+                            |
+                            | Contract cost more than spot for every fuel; gas by under a cent
+                            |   Q10 · ranked bars of contract-minus-spot gap by fuel · table of
+                            |         contract, spot, tolling · tolling and unknown-label notes
+                            | 31 plants paid more on contract, led by H L Spurlock ($3.11 vs $2.55)
+                            |   Q11 · table, top 10 by dollars · the 10% rule stated
+                            | $153.6M estimated saving; spot coal swings 3.6 times as much
+                            |   Q12 · ranked bars of saving by plant · table of price swings
+                            | Missing data: no contract label (2 deliveries); tolling with no cost
+                            | WHAT WE'D CHANGE & WHY: renegotiate at the 5 plants listed ($99.5M
+                            |   of $153.6M); keep coal on contract, where spot swings 22.9% a year.
+```
+
+#### Screen 5 — Fuel cost vs. customer prices
+
+```
+SIDEBAR                     | Customer prices rose 20.4% since 2015 while fuel cost rose 1.1%;
+Start year  [2015 v]        | the two have moved apart (association only).
+End year    [2024 v]        |
+State       [All    v]      | [Customer price +20.4%] [Fuel cost +1.1%] [Fell together 44.8%]
+Customer    [All    v]      | [33 of 46 states move together]
+  class                     |
+                            | Customer price index reached 121.4 against 104.2 for fuel cost
+                            |   Q13 · line: fuel cost and customer price, 2015 = 100
+                            | KY, HI and TN move together most; WY, NE and OH least
+                            |   Q14 · ranked bars, 5 strongest and 5 weakest · all 46 in an
+                            |         expander · "indicative: nine yearly changes per state"
+                            | When fuel cost fell, customer price also fell 44.8% of the time
+                            |   Q15 · table by state
+                            | Missing data: DC and VT have no fuel data; customer prices leave
+                            |   out about 18% of revenue; no 2025
+                            | WHAT WE'D CHANGE & WHY: don't blame fuel for price rises: in 19 of
+                            |   the 20 states where fuel got cheaper, customer prices still rose.
+```
+
+#### Screen 6 — Do the numbers tie out
+
+```
+SIDEBAR                     | The dashboard's 2024 fuel spend is $53.889B; deliveries with no
+Year        [2024 v]        | cost reported would add about $2.8B (estimate).
+State       [All    v]      |
+Fuel        [All    v]      | [Total $53.889B] [~$56.658B all-in, est.] [Unpriced ~$2,769M, est.]
+[ ] Same months, same plants| [Unattributed spend $4.963B]
+                            |
+                            | Compare $53.889B with Finance's figure for the same scope
+                            |   Q16 · tiles · note: "Finance's number is not available to
+                            |         this dashboard"
+                            | Unpriced deliveries are the biggest bridge line (~$2,769M)
+                            |   Q17 · table of bridge lines with amounts
+                            | Petroleum is 37.0% unpriced; everything else under 5%
+                            |   Q18 · table: gap, amount, screens affected
+                            | Missing data: covered in full above
+                            | WHAT WE'D CHANGE & WHY: check $53.889B against Finance before the
+                            |   review; if it differs, start with the unpriced deliveries.
+```
+
 ---
 
 ## Make it yours
