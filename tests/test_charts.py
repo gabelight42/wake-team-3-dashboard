@@ -49,6 +49,20 @@ def test_trend_line_labels_the_latest_value():
     assert fig.layout.annotations[0].text == "120"
 
 
+def test_trend_line_can_draw_several_named_lines():
+    shares = pd.DataFrame(
+        {
+            "year": [2015, 2024, 2015, 2024],
+            "fuel": ["Gas", "Gas", "Coal", "Coal"],
+            "share": [0.411, 0.679, 0.579, 0.318],
+        }
+    )
+    fig = charts.trend_line(shares, "year", "share", kind="percent", series="fuel", highlight="Gas")
+    colors = {trace.name: trace.line.color for trace in fig.data}
+    assert colors == {"Gas": charts.ACCENT, "Coal": charts.NEUTRAL}
+    assert sorted(a.text for a in fig.layout.annotations) == ["Coal 31.8%", "Gas 67.9%"]
+
+
 def test_kpi_row_shows_each_tile_with_its_comparison():
     def page():
         from dashboard import charts

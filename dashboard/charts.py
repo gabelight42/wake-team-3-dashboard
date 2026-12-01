@@ -9,7 +9,8 @@ In Make it yours the look is the team's to change: change it here and in
 design.md in the same commit.
 
 Number kinds: "money" ($1,234, or $5.65 under $10), "count" (1,234),
-"percent" (12.3%, from a fraction such as 0.123).
+"percent" (12.3%, from a fraction such as 0.123), "score" (0.97, a
+correlation from -1 to 1).
 """
 
 import pandas as pd
@@ -27,8 +28,11 @@ TEXT = "#1F2933"
 
 # d3 formats for chart labels, Python formats for headline numbers. Money
 # under $10 keeps its cents: a $5.65 average order must not read as $6.
-_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f"}
-_PY = {"money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}"}
+_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f", "score": ".2f"}
+_PY = {
+    "money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}",
+    "score": "{:.2f}",
+}
 
 
 def _kind(kind: str, largest: float) -> str:
@@ -101,20 +105,49 @@ def ranked_bar(
     return _house(fig, height=max(240, 34 * len(data) + 60))
 
 
-def trend_line(df: pd.DataFrame, date: str, value: str, kind: str = "money") -> go.Figure:
-    """Change over time: one line in the accent color, the latest value labeled."""
+def trend_line(
+    df: pd.DataFrame,
+    date: str,
+    value: str,
+    kind: str = "money",
+    series: str | None = None,
+    highlight: str | None = None,
+) -> go.Figure:
+    """Change over time: a line in the accent color, the latest value labeled.
+
+    With `series`, one line per group: the highlighted group (the first,
+    unless named) in the accent, the rest neutral, and each line labeled
+    with its name and latest value, so color never carries the meaning alone.
+    """
     data = df.sort_values(date)
     d3 = _D3[_kind(kind, data[value].abs().max())]
-    fig = px.line(data, x=date, y=value)
-    fig.update_traces(
-        line={"color": ACCENT, "width": 3},
-        hovertemplate=f"%{{x}}: %{{y:{d3}}}<extra></extra>",
-    )
-    last = data.iloc[-1]
-    fig.add_annotation(
-        x=last[date], y=last[value], text=fmt(last[value], kind),
-        showarrow=False, xanchor="left", xshift=8, font={"color": ACCENT, "size": 14},
-    )
+    if series is None:
+        fig = px.line(data, x=date, y=value)
+        fig.update_traces(
+            line={"color": ACCENT, "width": 3},
+            hovertemplate=f"%{{x}}: %{{y:{d3}}}<extra></extra>",
+        )
+        last = data.iloc[-1]
+        fig.add_annotation(
+            x=last[date], y=last[value], text=fmt(last[value], kind),
+            showarrow=False, xanchor="left", xshift=8, font={"color": ACCENT, "size": 14},
+        )
+    else:
+        focus = highlight if highlight is not None else data[series].iloc[0]
+        fig = px.line(data, x=date, y=value, color=series)
+        for trace in fig.data:
+            color = ACCENT if trace.name == focus else NEUTRAL
+            trace.update(
+                line={"color": color, "width": 3 if color == ACCENT else 2},
+                hovertemplate=f"{trace.name} %{{x}}: %{{y:{d3}}}<extra></extra>",
+            )
+        for name, group in data.groupby(series, sort=False):
+            last = group.iloc[-1]
+            color = ACCENT if name == focus else TEXT
+            fig.add_annotation(
+                x=last[date], y=last[value], text=f"{name} {fmt(last[value], kind)}",
+                showarrow=False, xanchor="left", xshift=8, font={"color": color, "size": 14},
+            )
     fig.update_xaxes(title=None, showgrid=False)
     fig.update_yaxes(title=None, tickformat=d3, gridcolor="#ECEEF1")
     return _house(fig, height=320)

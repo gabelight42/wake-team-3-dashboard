@@ -42,7 +42,7 @@ All numbers are 2024 with no filter, from the acceptance criteria in `spec.md`.
 | Screen | Tiles |
 |---|---|
 | 1 | Spend $53.889B · energy 20.891B MMBtu · $2.699 per MMBtu · energy with no cost reported 4.4% (each against last year) |
-| 2 | Gas share 67.9% (41.1% in 2015) · coal share 31.8% (57.9%) · blended $2.699 ($2.669) · gas overtook coal in 2018 |
+| 2 | Gas share 67.9% (41.1% in 2015) · coal share 31.8% (57.9%) · blended $2.699 ($2.669) · states where gas leads coal 33 (19 in 2015) |
 | 3 | Top-5 share 16.05% · Unattributed 9.3% · plants relying on one supplier 1,046 of 1,192 · concentration up since 2015 in 4 of 4 fuels |
 | 4 | Contract costlier in 31 of 62 comparisons · estimated saving $153.6M (2024) · $2,310.5M over 10 years · coal spot swing 22.9% vs. 6.4% on contract |
 | 5 | Customer price +20.4% · fuel cost +1.1% · fell together in 44.8% of years · 33 of 46 states move together |
@@ -82,7 +82,7 @@ SIDEBAR                     | Gas overtook coal in 2018 and is now 67.9% of ener
 Start year  [2015 v]        | price rose 3 cents since 2015, all from the shift in fuel mix.
 End year    [2024 v]        |
   (2015–2024 only)          | [Gas 67.9% vs 41.1%] [Coal 31.8% vs 57.9%] [Blended $2.699 vs $2.669]
-State       [All    v]      | [Gas ahead since 2018]
+State       [All    v]      | [Gas leads coal in 33 states vs 19]
 Fuel        [All    v]      |
                             | Gas has led coal every year since 2018 (50.7% vs 48.5%)
                             |   Q4 · line of fuel share by year · table: gas leads in 33 states
@@ -237,7 +237,8 @@ the chart with the team before building it, and add a row here.
 ### Numbers
 
 - Money in whole dollars ($1,234), with cents under $10 ($5.65); counts
-  with separators (1,234); percentages to one decimal (12.3%).
+  with separators (1,234); percentages to one decimal (12.3%); scores from
+  -1 to 1 (a correlation) to two decimals (0.97).
 - Bars start at zero.
 
 ### Color
