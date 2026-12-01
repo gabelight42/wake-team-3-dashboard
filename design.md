@@ -50,6 +50,9 @@ All numbers are 2024 with no filter, from the acceptance criteria in `spec.md`.
 
 ### Drawings
 
+Signed off on all six screens in `mockup.py` by Kylie Judy (Design Lead,
+standing in for the stakeholder), 2026-11-30.
+
 Every screen: the takeaway is computed from the data under the filters chosen;
 every section headline states its number; a missing-data line sits above the
 "What we'd change & why" box; 2025, where selectable, is labelled "Partial:
