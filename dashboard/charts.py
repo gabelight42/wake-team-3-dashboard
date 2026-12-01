@@ -9,7 +9,8 @@ In Make it yours the look is the team's to change: change it here and in
 design.md in the same commit.
 
 Number kinds: "money" ($1,234, or $5.65 under $10), "count" (1,234),
-"percent" (12.3%, from a fraction such as 0.123).
+"percent" (12.3%, from a fraction such as 0.123), "score" (0.97, a
+correlation from -1 to 1).
 """
 
 import pandas as pd
@@ -27,17 +28,41 @@ TEXT = "#1F2933"
 
 # d3 formats for chart labels, Python formats for headline numbers. Money
 # under $10 keeps its cents: a $5.65 average order must not read as $6.
-_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f"}
-_PY = {"money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}"}
+_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f", "score": ".2f"}
+_PY = {
+    "money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}",
+    "score": "{:.2f}",
+}
 
 
 def _kind(kind: str, largest: float) -> str:
     return "cents" if kind == "money" and abs(largest) < 10 else kind
 
 
+def _short(value: float, kind: str) -> str | None:
+    """Money and counts of a million or more, shortened: $53.9B, $153.6M, 20.9B."""
+    if kind not in ("money", "count") or abs(value) < 1e6:
+        return None
+    div, unit = (1e9, "B") if abs(value) >= 1e9 else (1e6, "M")
+    sign = "-" if value < 0 else ""
+    dollar = "$" if kind == "money" else ""
+    return f"{sign}{dollar}{abs(value) / div:,.1f}{unit}"
+
+
 def fmt(value, kind: str) -> str:
     """One number written the house way, for headlines and captions."""
-    return _PY[_kind(kind, float(value))].format(float(value))
+    value = float(value)
+    return _short(value, kind) or _PY[_kind(kind, value)].format(value)
+
+
+def safe(text: str) -> str:
+    """Text with its dollar signs kept as dollars: Streamlit reads a pair of $ as math."""
+    return text.replace("$", r"\$")
+
+
+def takeaway(text: str) -> None:
+    """The sentence that opens a screen: its main takeaway, with the number."""
+    st.title(safe(text))
 
 
 def headline(takeaway: str, note: str = "") -> None:
@@ -46,9 +71,9 @@ def headline(takeaway: str, note: str = "") -> None:
     takeaway: the answer, with its number ("The South earns 35% of sales").
     note: the metric, its period, and its filters, from the spec.
     """
-    st.subheader(takeaway)
+    st.subheader(safe(takeaway))
     if note:
-        st.caption(note)
+        st.caption(safe(note))
 
 
 def kpi_row(tiles: list[dict]) -> None:
@@ -62,12 +87,16 @@ def kpi_row(tiles: list[dict]) -> None:
     for column, tile in zip(st.columns(len(tiles)), tiles):
         delta = None
         if tile.get("delta") is not None:
-            sign = "+" if float(tile["delta"]) >= 0 else "-"
-            precision = _kind(tile["kind"], float(tile["value"]))
-            delta = sign + _PY[precision].format(abs(float(tile["delta"])))
+            change = float(tile["delta"])
+            sign = "+" if change >= 0 else "-"
+            value = float(tile["value"])
+            precision = _kind(tile["kind"], value)
+            delta = sign + (_short(abs(change), tile["kind"])
+                            or _PY[precision].format(abs(change)))
             if tile.get("versus"):
                 delta += f" {tile['versus']}"
-        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta)
+        # Comparisons stay neutral gray: color is kept for the accent and for a loss.
+        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta, delta_color="off")
 
 
 def ranked_bar(
@@ -89,32 +118,64 @@ def ranked_bar(
     colors = [ACCENT if item == focus else NEUTRAL for item in data[label]]
     d3 = _D3[_kind(kind, data[value].abs().max())]
     fig = px.bar(data, x=value, y=label, orientation="h")
+    precision = _kind(kind, data[value].abs().max())
+    labels = [_short(v, kind) or _PY[precision].format(v) for v in data[value]]
     fig.update_traces(
         marker_color=colors,
-        texttemplate=f"%{{x:{d3}}}",
+        text=labels,
+        texttemplate="%{text}",
         textposition="outside",
         cliponaxis=False,
-        hovertemplate=f"%{{y}}: %{{x:{d3}}}<extra></extra>",
+        hovertemplate="%{y}: %{text}<extra></extra>",
     )
     fig.update_yaxes(categoryorder="total ascending", title=None)
     fig.update_xaxes(visible=False, rangemode="tozero")
     return _house(fig, height=max(240, 34 * len(data) + 60))
 
 
-def trend_line(df: pd.DataFrame, date: str, value: str, kind: str = "money") -> go.Figure:
-    """Change over time: one line in the accent color, the latest value labeled."""
+def trend_line(
+    df: pd.DataFrame,
+    date: str,
+    value: str,
+    kind: str = "money",
+    series: str | None = None,
+    highlight: str | None = None,
+) -> go.Figure:
+    """Change over time: a line in the accent color, the latest value labeled.
+
+    With `series`, one line per group: the highlighted group (the first,
+    unless named) in the accent, the rest neutral, and each line labeled
+    with its name and latest value, so color never carries the meaning alone.
+    """
     data = df.sort_values(date)
     d3 = _D3[_kind(kind, data[value].abs().max())]
-    fig = px.line(data, x=date, y=value)
-    fig.update_traces(
-        line={"color": ACCENT, "width": 3},
-        hovertemplate=f"%{{x}}: %{{y:{d3}}}<extra></extra>",
-    )
-    last = data.iloc[-1]
-    fig.add_annotation(
-        x=last[date], y=last[value], text=fmt(last[value], kind),
-        showarrow=False, xanchor="left", xshift=8, font={"color": ACCENT, "size": 14},
-    )
+    if series is None:
+        fig = px.line(data, x=date, y=value)
+        fig.update_traces(
+            line={"color": ACCENT, "width": 3},
+            hovertemplate=f"%{{x}}: %{{y:{d3}}}<extra></extra>",
+        )
+        last = data.iloc[-1]
+        fig.add_annotation(
+            x=last[date], y=last[value], text=fmt(last[value], kind),
+            showarrow=False, xanchor="left", xshift=8, font={"color": ACCENT, "size": 14},
+        )
+    else:
+        focus = highlight if highlight is not None else data[series].iloc[0]
+        fig = px.line(data, x=date, y=value, color=series)
+        for trace in fig.data:
+            color = ACCENT if trace.name == focus else NEUTRAL
+            trace.update(
+                line={"color": color, "width": 3 if color == ACCENT else 2},
+                hovertemplate=f"{trace.name} %{{x}}: %{{y:{d3}}}<extra></extra>",
+            )
+        for name, group in data.groupby(series, sort=False):
+            last = group.iloc[-1]
+            color = ACCENT if name == focus else TEXT
+            fig.add_annotation(
+                x=last[date], y=last[value], text=f"{name} {fmt(last[value], kind)}",
+                showarrow=False, xanchor="left", xshift=8, font={"color": color, "size": 14},
+            )
     fig.update_xaxes(title=None, showgrid=False)
     fig.update_yaxes(title=None, tickformat=d3, gridcolor="#ECEEF1")
     return _house(fig, height=320)

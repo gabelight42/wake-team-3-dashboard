@@ -21,6 +21,24 @@ def test_numbers_are_written_the_house_way():
     assert charts.fmt(0.1234, "percent") == "12.3%"
 
 
+def test_large_numbers_are_shortened():
+    assert charts.fmt(53.889e9, "money") == "$53.9B"
+    assert charts.fmt(153.6e6, "money") == "$153.6M"
+    assert charts.fmt(-23.7e6, "money") == "-$23.7M"
+    assert charts.fmt(20.891e9, "count") == "20.9B"
+    assert charts.fmt(999_999, "money") == "$999,999"
+
+
+def test_ranked_bar_labels_use_the_short_form():
+    spend = pd.DataFrame({"pair": ["TX gas", "FL gas"], "spend": [5479.3e6, 5111.6e6]})
+    fig = charts.ranked_bar(spend, "pair", "spend")
+    assert list(fig.data[0].text) == ["$5.5B", "$5.1B"]
+
+
+def test_dollar_signs_are_not_read_as_math():
+    assert charts.safe("$5.6B above, led by $1.2B") == r"\$5.6B above, led by \$1.2B"
+
+
 def test_ranked_bar_puts_the_largest_on_top_in_the_accent():
     fig = charts.ranked_bar(REGIONS, "region", "sales")
     bar = fig.data[0]
@@ -49,6 +67,20 @@ def test_trend_line_labels_the_latest_value():
     assert fig.layout.annotations[0].text == "120"
 
 
+def test_trend_line_can_draw_several_named_lines():
+    shares = pd.DataFrame(
+        {
+            "year": [2015, 2024, 2015, 2024],
+            "fuel": ["Gas", "Gas", "Coal", "Coal"],
+            "share": [0.411, 0.679, 0.579, 0.318],
+        }
+    )
+    fig = charts.trend_line(shares, "year", "share", kind="percent", series="fuel", highlight="Gas")
+    colors = {trace.name: trace.line.color for trace in fig.data}
+    assert colors == {"Gas": charts.ACCENT, "Coal": charts.NEUTRAL}
+    assert sorted(a.text for a in fig.layout.annotations) == ["Coal 31.8%", "Gas 67.9%"]
+
+
 def test_kpi_row_shows_each_tile_with_its_comparison():
     def page():
         from dashboard import charts
@@ -63,3 +95,15 @@ def test_kpi_row_shows_each_tile_with_its_comparison():
     app = AppTest.from_function(page).run()
     assert [m.value for m in app.metric] == ["$2,329", "59"]
     assert app.metric[0].delta == "+$13 vs last year"
+
+
+def test_kpi_row_shortens_large_values_and_their_comparison():
+    def page():
+        from dashboard import charts
+
+        charts.kpi_row([{"label": "Spend", "value": 53.889e9, "kind": "money",
+                         "delta": -4.1e9, "versus": "vs 2023"}])
+
+    app = AppTest.from_function(page).run()
+    assert app.metric[0].value == "$53.9B"
+    assert app.metric[0].delta == "-$4.1B vs 2023"
