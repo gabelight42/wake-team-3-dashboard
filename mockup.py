@@ -40,8 +40,8 @@ def year_state_fuel(key: str) -> None:
     if same:
         st.caption("Same months, same plants: January–November only, 704 plants in both years.")
         with st.expander("Plants included and left out"):
-            st.write("249 plants reported in Jan–Nov 2024 but not yet in 2025 "
-                     "(6.4% of that 2024 energy, $3.17B of spend); 3 plants are new in 2025.")
+            st.write(charts.safe("249 plants reported in Jan–Nov 2024 but not yet in 2025 "
+                     "(6.4% of that 2024 energy, $3.17B of spend); 3 plants are new in 2025."))
 
 
 def year_range(key: str) -> None:
@@ -54,11 +54,11 @@ def year_range(key: str) -> None:
 
 
 def change_box(text: str) -> None:
-    st.info(f"**What we'd change & why:** {text}")
+    st.info(charts.safe(f"**What we'd change & why:** {text}"))
 
 
 def missing(text: str) -> None:
-    st.caption(f"Missing data: {text}")
+    st.caption(charts.safe(f"Missing data: {text}"))
 
 
 def table(rows: dict) -> None:
@@ -68,7 +68,7 @@ def table(rows: dict) -> None:
 # ---------------------------------------------------------------- Screen 1
 def screen_money() -> None:
     year_state_fuel("s1")
-    st.title("Natural gas is 69.7% of fuel spend; 10 state-and-fuel pairs carry 44.8% "
+    charts.takeaway("Natural gas is 69.7% of fuel spend; 10 state-and-fuel pairs carry 44.8% "
              "of it, and $5.6B was paid above the going rate.")
     charts.kpi_row([
         {"label": "Fuel spend", "value": 53.889e9, "kind": "money",
@@ -127,7 +127,7 @@ def screen_money() -> None:
 def screen_gas_coal() -> None:
     year_range("s2")
     st.sidebar.selectbox("Fuel", FUELS, key="s2_fuel")
-    st.title("Gas overtook coal in 2018 and is now 67.9% of energy; the blended price "
+    charts.takeaway("Gas overtook coal in 2018 and is now 67.9% of energy; the blended price "
              "rose 3 cents since 2015, all from the shift in fuel mix.")
     charts.kpi_row([
         {"label": "Gas share of energy", "value": 0.679, "kind": "percent",
@@ -180,7 +180,7 @@ def screen_gas_coal() -> None:
 # ---------------------------------------------------------------- Screen 3
 def screen_suppliers() -> None:
     year_state_fuel("s3")
-    st.title("Concentration rose for all four fuels since 2015, and 1,046 of 1,192 "
+    charts.takeaway("Concentration rose for all four fuels since 2015, and 1,046 of 1,192 "
              "plant-and-fuel pairs get more than half from one supplier.")
     charts.kpi_row([
         {"label": "Top-5 supplier share", "value": 0.1605, "kind": "percent",
@@ -237,7 +237,7 @@ def screen_suppliers() -> None:
 # ---------------------------------------------------------------- Screen 4
 def screen_contract() -> None:
     year_state_fuel("s4")
-    st.title("Contract cost more than spot for all four fuels in 2024; buying 31 plants' "
+    charts.takeaway("Contract cost more than spot for all four fuels in 2024; buying 31 plants' "
              "contract volumes at spot would have saved about $153.6M.")
     charts.kpi_row([
         {"label": "Plants where contract cost more (of 62)", "value": 31, "kind": "count",
@@ -294,7 +294,7 @@ def screen_customer() -> None:
     year_range("s5")
     st.sidebar.selectbox("Customer class", ["All", "Residential", "Commercial", "Industrial"],
                          key="s5_class")
-    st.title("Customer prices rose 20.4% since 2015 while fuel cost rose 1.1%; "
+    charts.takeaway("Customer prices rose 20.4% since 2015 while fuel cost rose 1.1%; "
              "the two have moved apart.")
     st.caption("Association only: customer prices also depend on regulation, taxes and other "
                "costs, and a plant's power may be sold in another state.")
@@ -354,7 +354,7 @@ def screen_customer() -> None:
 # ---------------------------------------------------------------- Screen 6
 def screen_tie_out() -> None:
     year_state_fuel("s6")
-    st.title("The dashboard's 2024 fuel spend is $53.889B; deliveries with no cost reported "
+    charts.takeaway("The dashboard's 2024 fuel spend is $53.889B; deliveries with no cost reported "
              "would add about $2.8B (estimate).")
     charts.kpi_row([
         {"label": "Dashboard total", "value": 53.889e9, "kind": "money"},

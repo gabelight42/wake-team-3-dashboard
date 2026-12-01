@@ -39,9 +39,30 @@ def _kind(kind: str, largest: float) -> str:
     return "cents" if kind == "money" and abs(largest) < 10 else kind
 
 
+def _short(value: float, kind: str) -> str | None:
+    """Money and counts of a million or more, shortened: $53.9B, $153.6M, 20.9B."""
+    if kind not in ("money", "count") or abs(value) < 1e6:
+        return None
+    div, unit = (1e9, "B") if abs(value) >= 1e9 else (1e6, "M")
+    sign = "-" if value < 0 else ""
+    dollar = "$" if kind == "money" else ""
+    return f"{sign}{dollar}{abs(value) / div:,.1f}{unit}"
+
+
 def fmt(value, kind: str) -> str:
     """One number written the house way, for headlines and captions."""
-    return _PY[_kind(kind, float(value))].format(float(value))
+    value = float(value)
+    return _short(value, kind) or _PY[_kind(kind, value)].format(value)
+
+
+def safe(text: str) -> str:
+    """Text with its dollar signs kept as dollars: Streamlit reads a pair of $ as math."""
+    return text.replace("$", r"\$")
+
+
+def takeaway(text: str) -> None:
+    """The sentence that opens a screen: its main takeaway, with the number."""
+    st.title(safe(text))
 
 
 def headline(takeaway: str, note: str = "") -> None:
@@ -50,9 +71,9 @@ def headline(takeaway: str, note: str = "") -> None:
     takeaway: the answer, with its number ("The South earns 35% of sales").
     note: the metric, its period, and its filters, from the spec.
     """
-    st.subheader(takeaway)
+    st.subheader(safe(takeaway))
     if note:
-        st.caption(note)
+        st.caption(safe(note))
 
 
 def kpi_row(tiles: list[dict]) -> None:
@@ -66,12 +87,16 @@ def kpi_row(tiles: list[dict]) -> None:
     for column, tile in zip(st.columns(len(tiles)), tiles):
         delta = None
         if tile.get("delta") is not None:
-            sign = "+" if float(tile["delta"]) >= 0 else "-"
-            precision = _kind(tile["kind"], float(tile["value"]))
-            delta = sign + _PY[precision].format(abs(float(tile["delta"])))
+            change = float(tile["delta"])
+            sign = "+" if change >= 0 else "-"
+            value = float(tile["value"])
+            precision = _kind(tile["kind"], value)
+            delta = sign + (_short(abs(change), tile["kind"])
+                            or _PY[precision].format(abs(change)))
             if tile.get("versus"):
                 delta += f" {tile['versus']}"
-        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta)
+        # Comparisons stay neutral gray: color is kept for the accent and for a loss.
+        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta, delta_color="off")
 
 
 def ranked_bar(
@@ -93,12 +118,15 @@ def ranked_bar(
     colors = [ACCENT if item == focus else NEUTRAL for item in data[label]]
     d3 = _D3[_kind(kind, data[value].abs().max())]
     fig = px.bar(data, x=value, y=label, orientation="h")
+    precision = _kind(kind, data[value].abs().max())
+    labels = [_short(v, kind) or _PY[precision].format(v) for v in data[value]]
     fig.update_traces(
         marker_color=colors,
-        texttemplate=f"%{{x:{d3}}}",
+        text=labels,
+        texttemplate="%{text}",
         textposition="outside",
         cliponaxis=False,
-        hovertemplate=f"%{{y}}: %{{x:{d3}}}<extra></extra>",
+        hovertemplate="%{y}: %{text}<extra></extra>",
     )
     fig.update_yaxes(categoryorder="total ascending", title=None)
     fig.update_xaxes(visible=False, rangemode="tozero")

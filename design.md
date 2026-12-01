@@ -239,6 +239,12 @@ the chart with the team before building it, and add a row here.
 - Money in whole dollars ($1,234), with cents under $10 ($5.65); counts
   with separators (1,234); percentages to one decimal (12.3%); scores from
   -1 to 1 (a correlation) to two decimals (0.97).
+- Money and counts of a million or more are shortened to one decimal with
+  M or B ($53.9B, $153.6M, 20.9B MMBtu), so tiles and bar labels stay short
+  (changed at the mockup sign-off, 2026-11-30, Kylie Judy for the
+  stakeholder: whole-dollar billions crowded the tile row). Headlines may
+  give more precision where the spec's checked figure needs it ($53.889B).
+- Tile comparisons are neutral gray, never green or red by default.
 - Bars start at zero.
 
 ### Color
