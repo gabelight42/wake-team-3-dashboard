@@ -30,3 +30,40 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
     """What this database is, in one row. Every course database has it."""
     return read_sql(engine, "SELECT display_name, description, granularity FROM meta.about")
 
+
+
+# --- Screen 1: Where the money goes (Issue #15) ---------------------------
+# Filters: `year` is the calendar year of `report_date`; `state` is a
+# two-letter code; `fuel` is a `fuel_group_code` ("natural_gas", "coal",
+# "petroleum", "petroleum_coke"). None means "all".
+
+
+def spend_tiles(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M1–M3 and the unpriced-energy note (G4), as one row.
+
+    Columns: spend ($, M1, priced deliveries), mmbtu (M2, all deliveries),
+    priced_mmbtu (MMBtu of priced deliveries), cost_per_mmbtu (M3 =
+    spend ÷ priced_mmbtu), unpriced_mmbtu (MMBtu with no cost reported) and
+    unpriced_share (unpriced_mmbtu ÷ mmbtu, a fraction).
+    """
+    raise NotImplementedError("Issue #15")
+
+
+def spend_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M11 at fuel level: one row per fuel, largest spend first.
+
+    Columns: fuel (`fuel_group_code`), spend ($, M1), spend_share (fraction
+    of total M1), mmbtu (M2) and energy_share (fraction of total M2).
+    Deliveries with no fuel group are left out (they have no cost).
+    """
+    raise NotImplementedError("Issue #15")
