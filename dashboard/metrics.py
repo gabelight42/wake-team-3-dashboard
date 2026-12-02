@@ -37,6 +37,20 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
 # two-letter code; `fuel` is a `fuel_group_code` ("natural_gas", "coal",
 # "petroleum", "petroleum_coke"). None means "all".
 
+# Energy in one delivery (MMBtu): physical units × heat content per unit.
+MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
+
+# The year / state / fuel filters; a filter left as None matches every row.
+FILTERS = """
+    (CAST(:year AS integer) IS NULL OR EXTRACT(YEAR FROM report_date) = :year)
+    AND (CAST(:state AS text) IS NULL OR state = :state)
+    AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+"""
+
+
+def _filter_params(year, state, fuel) -> dict:
+    return {"year": year, "state": state, "fuel": fuel}
+
 
 def spend_tiles(
     engine: sqlalchemy.Engine,
@@ -51,7 +65,23 @@ def spend_tiles(
     spend ÷ priced_mmbtu), unpriced_mmbtu (MMBtu with no cost reported) and
     unpriced_share (unpriced_mmbtu ÷ mmbtu, a fraction).
     """
-    raise NotImplementedError("Issue #15")
+    sql = f"""
+        WITH totals AS (
+            SELECT
+                SUM(total_fuel_cost) AS spend,
+                SUM({MMBTU}) AS mmbtu,
+                SUM(CASE WHEN total_fuel_cost IS NOT NULL THEN {MMBTU} END) AS priced_mmbtu,
+                COALESCE(SUM(CASE WHEN total_fuel_cost IS NULL THEN {MMBTU} END), 0) AS unpriced_mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+        )
+        SELECT spend, mmbtu, priced_mmbtu,
+               spend / NULLIF(priced_mmbtu, 0) AS cost_per_mmbtu,
+               unpriced_mmbtu,
+               unpriced_mmbtu / NULLIF(mmbtu, 0) AS unpriced_share
+        FROM totals
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
 def spend_by_fuel(
@@ -66,4 +96,21 @@ def spend_by_fuel(
     of total M1), mmbtu (M2) and energy_share (fraction of total M2).
     Deliveries with no fuel group are left out (they have no cost).
     """
-    raise NotImplementedError("Issue #15")
+    sql = f"""
+        WITH by_fuel AS (
+            SELECT fuel_group_code AS fuel,
+                   SUM(total_fuel_cost) AS spend,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE fuel_group_code IS NOT NULL AND {FILTERS}
+            GROUP BY fuel_group_code
+        )
+        SELECT fuel,
+               spend,
+               spend / NULLIF(SUM(spend) OVER (), 0) AS spend_share,
+               mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (), 0) AS energy_share
+        FROM by_fuel
+        ORDER BY spend DESC NULLS LAST, fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
