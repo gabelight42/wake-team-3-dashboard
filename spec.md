@@ -37,7 +37,7 @@ Trends run 2015–2024; 2025 (January to November, preliminary) is not part of t
 11. Which plant-and-fuel combinations paid more on contract than on spot in the same year, and by how much per unit of energy? Only plants that bought both ways for that fuel in that year are compared.
 12. What would Meridian have saved in 2024 by buying those contract volumes at the same plant's spot price, and how much did spot prices swing from year to year compared with contract prices (the price risk of moving to spot)?
 
-Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are shown as a third group beside contract and spot in the fuel-level comparison (question 10), with a note that Meridian did not choose that price and that about a quarter of tolling deliveries have no cost reported; tolling is left out of the same-plant comparisons and the savings estimate (questions 11 and 12). Deliveries with no contract label are reported as unknown. These code meanings are assumed and still need confirming.
+Contract means codes `C` and `NC`; spot means `S`. Tolling agreements (`T`) are shown as a third group beside contract and spot in the fuel-level comparison (question 10), with a note that Meridian did not choose that price and that about a quarter of tolling deliveries have no cost reported; tolling is left out of the same-plant comparisons and the savings estimate (questions 11 and 12). Deliveries with no contract label are reported as unknown. These code meanings are working assumptions accepted by the Spec Lead on 2026-12-02; the page says they are assumed.
 
 **Concern: fuel cost vs. customer prices (R5)**
 13. In each state, how have fuel cost per unit of energy and the average customer electricity price (revenue ÷ MWh sold) changed since 2015 (2015 = 100), year by year through 2024?
@@ -142,7 +142,7 @@ Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is 
 
 - **Main table:** `fuel_receipt`, one fuel delivery to one plant in one month, with its cost. Customer prices come from `retail_sales` (revenue and MWh sold by state, year, customer class).
 - **Years:** fuel purchases cover 2015–2025. 2025 covers January to November only (`data_maturity` = `incremental_ytd`). Customer sales cover 2015–2024.
-- **Contract labels** in `contract_type_code`: `C`, `S`, `NC`, `T`, and 23 rows with none. Their meanings (contract, spot, new contract, tolling) fit the expiry dates in the data but come from general knowledge of this kind of data; still to be confirmed with Billy Bob or the course team.
+- **Contract labels** in `contract_type_code`: `C`, `S`, `NC`, `T`, and 23 rows with none. Their meanings (contract, spot, new contract, tolling) fit the expiry dates in the data but come from general knowledge of this kind of data; accepted by the Spec Lead on 2026-12-02 as working assumptions (there is no outside source to confirm them).
 - **Missing cost:** about 1,000–3,600 deliveries a year have no `total_fuel_cost` (29,335 in all, 7.8%).
 - **Still open:** which states Meridian serves is not stated in the database (fuel data covers 49 states, customer data 51); for now it means every state with fuel data. Finance's total fuel spend is not in the database and is not on the dashboard (decision D6).
 
