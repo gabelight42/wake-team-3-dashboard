@@ -96,7 +96,7 @@ Fuel        [All    v]      |
                             |   Q6 · ranked bars: price effect, mix effect, total
                             | Missing data: energy with no cost reported, by year
                             | WHAT WE'D CHANGE & WHY: keep leaning on gas, which is cheaper than
-                            |   in 2015 in 38 of 47 states; question coal contracts in the 25
+                            |   in 2015 in 38 of 47 states; review coal contracts in the 25
                             |   states where coal rose.
 ```
 
@@ -141,7 +141,7 @@ Fuel        [All    v]      | [Contract costlier 31 of 62] [Saving $153.6M] [$2,
                             |   Q12 · ranked bars of saving by plant · table of price swings
                             | Missing data: no contract label (2 deliveries); tolling with no cost
                             | WHAT WE'D CHANGE & WHY: renegotiate at the 5 plants listed ($99.5M
-                            |   of $153.6M); keep coal on contract, where spot swings 22.9% a year.
+                            |   of $153.6M); keep coal on contract, where spot swings 22.9% a year against 6.4%.
 ```
 
 #### Screen 5 — Fuel cost vs. customer prices
@@ -162,8 +162,10 @@ Customer    [All    v]      | [33 of 46 states move together]
                             |   Q15 · table by state
                             | Missing data: DC and VT have no fuel data; customer prices leave
                             |   out about 18% of revenue; no 2025
-                            | WHAT WE'D CHANGE & WHY: don't blame fuel for price rises: in 19 of
-                            |   the 20 states where fuel got cheaper, customer prices still rose.
+                            | WHAT WE'D CHANGE & WHY: don't point to fuel when explaining price
+                            |   rises: customer prices are up 21.4% since 2015 against 4.2% for
+                            |   fuel cost, and when fuel cost fell, customer prices fell only
+                            |   44.8% of the time.
 ```
 
 #### Screen 6 — Do the numbers tie out
@@ -184,7 +186,7 @@ Fuel        [All    v]      | [Total $53.889B] [~$56.658B all-in, est.] [Unprice
                             |   Q18 · table: gap, amount, screens affected
                             | Missing data: covered in full above
                             | WHAT WE'D CHANGE & WHY: check $53.889B against Finance before the
-                            |   review; if it differs, start with the unpriced deliveries.
+                            |   review; if it differs, start with the unpriced deliveries (about $2,769M).
 ```
 
 ---
