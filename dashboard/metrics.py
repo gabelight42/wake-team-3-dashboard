@@ -298,4 +298,33 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     Columns: fuel, kind, swing (0-1, e.g. 0.229 = 22.9%), changes (how many
     year-over-year changes it rests on). Swing is empty with fewer than two.
     """
-    raise NotImplementedError("Issue #24")
+    return read_sql(
+        engine,
+        """
+        WITH p AS (
+            SELECT EXTRACT(YEAR FROM report_date)::int AS year,
+                   fuel_group_code AS fuel,
+                   CASE WHEN contract_type_code = 'S' THEN 'spot' ELSE 'contract' END AS kind,
+                   SUM(total_fuel_cost)
+                     / NULLIF(SUM(fuel_received_units * fuel_mmbtu_per_unit), 0) AS price
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+              AND total_fuel_cost IS NOT NULL AND fuel_group_code IS NOT NULL
+              AND contract_type_code IN ('C', 'NC', 'S')
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+            GROUP BY 1, 2, 3
+        ), c AS (
+            -- % change only between back-to-back years; a gap year breaks the chain
+            SELECT fuel, kind,
+                   CASE WHEN LAG(year) OVER w = year - 1
+                        THEN (price - LAG(price) OVER w) / NULLIF(LAG(price) OVER w, 0)
+                   END AS change
+            FROM p
+            WINDOW w AS (PARTITION BY fuel, kind ORDER BY year)
+        )
+        SELECT fuel, kind, STDDEV_SAMP(change)::float8 AS swing,
+               COUNT(change)::int AS changes
+        FROM c GROUP BY fuel, kind ORDER BY fuel, kind
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
