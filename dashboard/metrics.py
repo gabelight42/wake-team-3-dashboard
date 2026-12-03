@@ -30,3 +30,68 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
     """What this database is, in one row. Every course database has it."""
     return read_sql(engine, "SELECT display_name, description, granularity FROM meta.about")
 
+
+
+def state_fuel_ranking(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M11: every state-and-fuel combination ranked by spend (priced deliveries).
+
+    Columns: state, fuel, spend (dollars), share (0-1 of total spend that year),
+    cumulative_share (running total of share, biggest first).
+    """
+    return read_sql(
+        engine,
+        """
+        WITH combo AS (
+            SELECT state, fuel_group_code AS fuel, SUM(total_fuel_cost) AS spend
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) = :year
+              AND total_fuel_cost IS NOT NULL
+              AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+            GROUP BY state, fuel_group_code
+        )
+        SELECT state, fuel, spend::float8 AS spend,
+               (spend / SUM(spend) OVER ())::float8 AS share,
+               (SUM(spend) OVER (ORDER BY spend DESC, state, fuel)
+                / SUM(spend) OVER ())::float8 AS cumulative_share
+        FROM combo
+        ORDER BY spend DESC, state, fuel
+        """,
+        {"year": year},
+    )
+
+
+def above_going_rate(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M12: where a state pays more than the going rate for a fuel.
+
+    One row per state-and-fuel combination whose cost per MMBtu is above the
+    volume-weighted price of that fuel across all states that year.
+    Columns: state, fuel, price, going_rate, priced_mmbtu, above_amount
+    (dollars), biggest first. Only positive gaps count.
+    """
+    return read_sql(
+        engine,
+        """
+        WITH combo AS (
+            SELECT state, fuel_group_code AS fuel,
+                   SUM(total_fuel_cost) AS cost,
+                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) = :year
+              AND total_fuel_cost IS NOT NULL
+              AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+            GROUP BY state, fuel_group_code
+        ), rated AS (
+            SELECT *, cost / NULLIF(mmbtu, 0) AS price,
+                   SUM(cost) OVER (PARTITION BY fuel)
+                   / NULLIF(SUM(mmbtu) OVER (PARTITION BY fuel), 0) AS going_rate
+            FROM combo
+        )
+        SELECT state, fuel, price::float8 AS price, going_rate::float8 AS going_rate,
+               mmbtu::float8 AS priced_mmbtu,
+               ((price - going_rate) * mmbtu)::float8 AS above_amount
+        FROM rated
+        WHERE price > going_rate
+        ORDER BY above_amount DESC, state, fuel
+        """,
+        {"year": year},
+    )
