@@ -232,3 +232,55 @@ def supplier_concentration(engine: sqlalchemy.Engine, start_year: int, end_year:
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+def contract_vs_spot(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                     state: str | None = None) -> pd.DataFrame:
+    """M3 by contract kind: cost per MMBtu on contract, spot and tolling, by fuel and year.
+
+    Contract = codes C and NC, spot = S, tolling = T, anything else 'unknown'.
+    Columns: year, fuel, kind, price, priced_mmbtu, deliveries (all),
+    priced_deliveries. Price is empty when a group has no priced energy.
+    """
+    return read_sql(
+        engine,
+        """
+        SELECT EXTRACT(YEAR FROM report_date)::int AS year,
+               fuel_group_code AS fuel,
+               CASE WHEN contract_type_code IN ('C', 'NC') THEN 'contract'
+                    WHEN contract_type_code = 'S' THEN 'spot'
+                    WHEN contract_type_code = 'T' THEN 'tolling'
+                    ELSE 'unknown' END AS kind,
+               (SUM(total_fuel_cost) / NULLIF(SUM(CASE WHEN total_fuel_cost IS NOT NULL
+                    THEN fuel_received_units * fuel_mmbtu_per_unit END), 0))::float8 AS price,
+               COALESCE(SUM(CASE WHEN total_fuel_cost IS NOT NULL
+                    THEN fuel_received_units * fuel_mmbtu_per_unit END), 0)::float8 AS priced_mmbtu,
+               COUNT(*)::int AS deliveries,
+               COUNT(total_fuel_cost)::int AS priced_deliveries
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND fuel_group_code IS NOT NULL
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        GROUP BY 1, 2, 3
+        ORDER BY 1, 2, 3
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def tolling_unpriced_share(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                           state: str | None = None) -> pd.DataFrame:
+    """One row: tolling deliveries, how many have no cost, and that share (0-1)."""
+    return read_sql(
+        engine,
+        """
+        SELECT COUNT(*)::int AS tolling_deliveries,
+               (COUNT(*) - COUNT(total_fuel_cost))::int AS unpriced_deliveries,
+               ((COUNT(*) - COUNT(total_fuel_cost))::float8 / NULLIF(COUNT(*), 0)) AS share
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND fuel_group_code IS NOT NULL AND contract_type_code = 'T'
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
