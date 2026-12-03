@@ -174,7 +174,7 @@ def screen_gas_coal() -> None:
 
     missing("energy with no cost reported is left out of every price above (4.4% in 2024).")
     change_box("keep leaning on gas, which is cheaper than in 2015 in 38 of 47 states; "
-               "question coal contracts in the 25 states where coal rose.")
+               "review coal contracts in the 25 states where coal rose.")
 
 
 # ---------------------------------------------------------------- Screen 3
@@ -347,8 +347,9 @@ def screen_customer() -> None:
 
     missing("DC and VT have customer data but no fuel data; customer prices leave out about "
             "18% of revenue (separately reported energy and delivery); no 2025.")
-    change_box("don't point to fuel when explaining price rises: in 19 of the 20 states where "
-               "fuel got cheaper, customer prices still rose.")
+    change_box("don't point to fuel when explaining price rises: customer prices are up 21.4% "
+               "since 2015 against 4.2% for fuel cost, and when fuel cost fell, customer prices "
+               "fell only 44.8% of the time.")
 
 
 # ---------------------------------------------------------------- Screen 6
