@@ -304,7 +304,8 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
         WITH p AS (
             SELECT EXTRACT(YEAR FROM report_date)::int AS year,
                    fuel_group_code AS fuel,
-                   CASE WHEN contract_type_code = 'S' THEN 'spot' ELSE 'contract' END AS kind,
+                   CASE WHEN contract_type_code IN ('C', 'NC') THEN 'contract'
+                        WHEN contract_type_code = 'S' THEN 'spot' END AS kind,
                    SUM(total_fuel_cost)
                      / NULLIF(SUM(fuel_received_units * fuel_mmbtu_per_unit), 0) AS price
             FROM fuel_receipt
