@@ -284,3 +284,18 @@ def tolling_unpriced_share(engine: sqlalchemy.Engine, start_year: int, end_year:
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                state: str | None = None) -> pd.DataFrame:
+    """M6: how much contract and spot prices swing from year to year, by fuel.
+
+    For each fuel and contract kind (contract = codes C and NC, spot = S;
+    tolling and unlabelled deliveries are left out), take M3 (cost per MMBtu
+    of priced deliveries) for each year, the % change between each pair of
+    consecutive years that both have a price, and the sample standard
+    deviation (n - 1) of those changes. `state` limits it to one state.
+    Columns: fuel, kind, swing (0-1, e.g. 0.229 = 22.9%), changes (how many
+    year-over-year changes it rests on). Swing is empty with fewer than two.
+    """
+    raise NotImplementedError("Issue #24")
