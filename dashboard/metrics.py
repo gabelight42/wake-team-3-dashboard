@@ -780,26 +780,34 @@ def top5_share_by_fuel(
 # --- Same months, same plants (M20) -----------------------------------------
 
 
-# January–November only: 2025 has no December yet.
+# Shared by the three M20 functions. `deliveries` keeps January–November of
+# the two years (2025 has no December yet); `by_plant` then has one row per
+# plant, with each year's figures side by side.
 _SAME_MONTHS_PLANTS = f"""
-    WITH by_plant AS (
-        SELECT plant_id,
-               MIN(state) AS state,
-               BOOL_OR(EXTRACT(YEAR FROM report_date) = :base_year) AS in_base,
-               BOOL_OR(EXTRACT(YEAR FROM report_date) = :year) AS in_year,
-               COALESCE(SUM(total_fuel_cost) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :base_year), 0) AS base_spend,
-               COALESCE(SUM({MMBTU}) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :base_year), 0) AS base_mmbtu,
-               COALESCE(SUM({MMBTU}) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :base_year
-                                             AND total_fuel_cost IS NOT NULL), 0) AS base_priced_mmbtu,
-               COALESCE(SUM(total_fuel_cost) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :year), 0) AS spend,
-               COALESCE(SUM({MMBTU}) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :year), 0) AS mmbtu,
-               COALESCE(SUM({MMBTU}) FILTER (WHERE EXTRACT(YEAR FROM report_date) = :year
-                                             AND total_fuel_cost IS NOT NULL), 0) AS priced_mmbtu
+    WITH deliveries AS (
+        SELECT plant_id, state, total_fuel_cost,
+               {MMBTU} AS mmbtu,
+               CASE WHEN total_fuel_cost IS NOT NULL THEN {MMBTU} END AS priced_mmbtu,
+               EXTRACT(YEAR FROM report_date) = :base_year AS is_base,
+               EXTRACT(YEAR FROM report_date) = :year AS is_year
         FROM fuel_receipt
         WHERE EXTRACT(YEAR FROM report_date) IN (:base_year, :year)
           AND EXTRACT(MONTH FROM report_date) <= 11
           AND (CAST(:state AS text) IS NULL OR state = :state)
           AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+    ),
+    by_plant AS (
+        SELECT plant_id,
+               MIN(state) AS state,
+               BOOL_OR(is_base) AS in_base,
+               BOOL_OR(is_year) AS in_year,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_base), 0) AS base_spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_base), 0) AS base_mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_base), 0) AS base_priced_mmbtu,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_year), 0) AS spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_year), 0) AS mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_year), 0) AS priced_mmbtu
+        FROM deliveries
         GROUP BY plant_id
     )
 """
