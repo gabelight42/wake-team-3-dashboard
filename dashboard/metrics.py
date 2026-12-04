@@ -643,6 +643,90 @@ def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     )
 
 
+def _yearly_changes(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                    customer_class: str | None):
+    """Fuel cost (M3, all fuels) and customer price (M10) per state x year.
+
+    Returns (levels, changes): two dicts of wide tables keyed "fuel" and
+    "price", one row per state with fuel data, one column per year. Changes
+    are year-on-year percentage changes (first year dropped); a missing year
+    leaves a gap rather than bridging it.
+    """
+    df = read_sql(
+        engine,
+        f"""
+        WITH f AS (
+            SELECT state, year, SUM(cost) / NULLIF(SUM(mmbtu), 0) AS fuel
+            FROM ({_FUEL}) x GROUP BY state, year
+        ), p AS (
+            SELECT state, year, SUM(revenue) / SUM(mwh) AS price
+            FROM ({_SALES}) y GROUP BY state, year
+        )
+        SELECT state, year, fuel::float8 AS fuel, price::float8 AS price
+        FROM f LEFT JOIN p USING (state, year)
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
+    )
+    years = range(start_year, end_year + 1)
+    levels = {k: df.pivot(index="state", columns="year", values=k).reindex(columns=years)
+              for k in ("fuel", "price")}
+    changes = {k: v.pct_change(axis=1, fill_method=None).iloc[:, 1:]
+               for k, v in levels.items()}
+    return levels, changes
+
+
+def co_movement(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                customer_class: str | None = None) -> pd.DataFrame:
+    """M16: how closely fuel cost and customer price move together, by state.
+
+    For each state, the correlation of yearly percentage changes in fuel cost
+    (M3, all fuels) and customer price (M10, bundled service). A state is
+    scored only when both measures exist in every year from start_year to
+    end_year (2015-2024 gives nine changes: "indicative"); otherwise its
+    correlation is blank and it is listed as unscored. `customer_class`
+    applies to customer price only.
+    Columns: state, changes (yearly changes with both measures), correlation.
+    """
+    _, ch = _yearly_changes(engine, start_year, end_year, customer_class)
+    full = end_year - start_year
+    rows = []
+    for s in ch["fuel"].index:
+        pair = pd.DataFrame({"f": ch["fuel"].loc[s], "c": ch["price"].loc[s]}).dropna()
+        corr = pair["f"].corr(pair["c"]) if len(pair) == full else float("nan")
+        rows.append({"state": s, "changes": len(pair), "correlation": corr})
+    return pd.DataFrame(rows, columns=["state", "changes", "correlation"])
+
+
+def fall_together(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                  customer_class: str | None = None) -> pd.DataFrame:
+    """M17: when fuel cost fell, did customer price fall too? By state.
+
+    Scored states only (both measures in every year, as for M16). For each:
+    fuel_falls (years fuel cost fell), both_fall (of those, years customer
+    price also fell), rate (both_fall / fuel_falls; blank with no falls),
+    fuel_lower (fuel cost lower in end_year than start_year) and
+    price_higher (customer price higher in end_year than start_year).
+    `customer_class` applies to customer price only.
+    """
+    lv, ch = _yearly_changes(engine, start_year, end_year, customer_class)
+    full = end_year - start_year
+    rows = []
+    for s in ch["fuel"].index:
+        pair = pd.DataFrame({"f": ch["fuel"].loc[s], "c": ch["price"].loc[s]}).dropna()
+        if len(pair) != full:
+            continue
+        falls = int((pair["f"] < 0).sum())
+        both = int(((pair["f"] < 0) & (pair["c"] < 0)).sum())
+        rows.append({
+            "state": s, "fuel_falls": falls, "both_fall": both,
+            "rate": both / falls if falls else float("nan"),
+            "fuel_lower": bool(lv["fuel"].loc[s, end_year] < lv["fuel"].loc[s, start_year]),
+            "price_higher": bool(lv["price"].loc[s, end_year] > lv["price"].loc[s, start_year]),
+        })
+    return pd.DataFrame(rows, columns=["state", "fuel_falls", "both_fall", "rate",
+                                       "fuel_lower", "price_higher"])
+
+
 # M13: trend years run 2015-2024 only (AC-16); 2025 is a part year.
 TREND_FIRST, TREND_LAST = 2015, 2024
 
