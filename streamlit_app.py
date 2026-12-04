@@ -960,6 +960,11 @@ TEN_YEARS = f"{FIRST_YEAR}–{LAST_FULL_YEAR}"
 FEW_DELIVERIES = 100  # a tolling price resting on fewer says how many
 
 
+def millions(dollars: float) -> str:
+    """Savings at the spec's precision: $2,310.5M, never rounded up to billions."""
+    return charts.exact(dollars, "money", "M")
+
+
 def deliveries(n: int) -> str:
     return f"{n:,} deliver" + ("y" if n == 1 else "ies")
 
@@ -1024,7 +1029,10 @@ def years_cheaper_lines(history: pd.DataFrame) -> list[str]:
 
 
 def price_section(now: pd.DataFrame, history: pd.DataFrame, words) -> str:
-    """Screen 4, Q10: contract against spot by fuel. Returns the tolling no-cost share."""
+    """Screen 4, Q10: contract against spot by fuel.
+
+    Returns the tolling-with-no-cost sentence, reused in the missing-data line.
+    """
     wide = prices_by_kind(now).droplevel("year")
     gaps = (wide["contract"] - wide["spot"]).dropna().sort_values(ascending=False)
     note = (f"Contract minus spot, cost per MMBtu (volume-weighted), {words}. "
@@ -1107,7 +1115,7 @@ def plants_section(gaps: pd.DataFrame, one: pd.Series, words) -> pd.DataFrame:
         "Contract": [per_mmbtu(v, 2) for v in top["contract_price"]],
         "Spot": [per_mmbtu(v, 2) for v in top["spot_price"]],
         "Difference": [per_mmbtu(v, 2) for v in top["gap"]],
-        "Estimated saving": [charts.exact(v, "money", "M") for v in top["saving"]],
+        "Estimated saving": [millions(v) for v in top["saving"]],
     })
     return costlier
 
@@ -1135,7 +1143,7 @@ def riskiest_fuel(swings: pd.DataFrame) -> str | None:
 
 def savings_section(costlier, one, ten, swings, words, ten_words) -> None:
     """Screen 4, Q12: what buying at spot would have saved, and what it would risk."""
-    saving = charts.exact(one["saving"], "money", "M")
+    saving = millions(one["saving"])
     risky = riskiest_fuel(swings)
     shown = risky or (swings.index[0] if len(swings) else None)
     pair = swing_pair(swings, shown) if shown else None
@@ -1148,7 +1156,7 @@ def savings_section(costlier, one, ten, swings, words, ten_words) -> None:
     charts.headline(
         f"{saving} estimated saving{swing_words}",
         f"Saving: each costlier plant's contract energy bought at its own spot price, {words}. "
-        f"Over {ten_words}, the same method gives {charts.exact(ten['saving'], 'money', 'M')} "
+        f"Over {ten_words}, the same method gives {millions(ten['saving'])} "
         f"across {int(ten['costlier']):,} comparisons where contract cost more (of "
         f"{int(ten['comparisons']):,}). Swing: standard deviation of the "
         f"year-over-year % change in price, {ten_words}.")
@@ -1170,7 +1178,7 @@ def savings_section(costlier, one, ten, swings, words, ten_words) -> None:
         "Spot swing": [swing(v) for v in swings["spot"]],
     })
     if risky:
-        contract, spot = swing_pair(swings, risky)
+        contract, spot = pair  # the headline's fuel is the riskiest one
         clearest = f", most clearly for {FUEL_NAME[risky].lower()}" if len(swings) > 1 else \
             f" for {FUEL_NAME[risky].lower()}"
         st.caption(charts.safe(
@@ -1190,8 +1198,8 @@ def contract_change(costlier, one, swings, words, ten_words) -> str:
         top = costlier.head(5)
         names = listed(list(dict.fromkeys(top["plant_name"])))
         action = (f"renegotiate or shift toward spot at {names} "
-                  f"({charts.exact(top['saving'].sum(), 'money', 'M')} of the "
-                  f"{charts.exact(one['saving'], 'money', 'M')} estimated saving, {words})")
+                  f"({millions(top['saving'].sum())} of the "
+                  f"{millions(one['saving'])} estimated saving, {words})")
     fuel = "coal" if swing_pair(swings, "coal") else riskiest_fuel(swings)
     pair = swing_pair(swings, fuel) if fuel else None
     if pair and pair[1] > pair[0]:
@@ -1201,6 +1209,61 @@ def contract_change(costlier, one, swings, words, ten_words) -> str:
     else:
         risk = "weigh spot's price risk before moving any volume"
     return f"{action}; {risk}."
+
+
+def contract_takeaway(now: pd.DataFrame, one: pd.Series, words: str) -> str:
+    """The screen's opening sentence: who was cheaper, and what spot would have saved."""
+    wide = prices_by_kind(now).droplevel("year")
+    fuel_gaps = (wide["contract"] - wide["spot"]).dropna()
+    more = int((fuel_gaps > 0).sum())
+    if len(fuel_gaps) == 0:
+        first = f"No fuel can be compared on contract and spot in {words}"
+    elif len(fuel_gaps) == 1:
+        side = "more" if more else "less"
+        first = (f"Contract {FUEL_NAME[fuel_gaps.index[0]].lower()} cost {side} than spot "
+                 f"in {words}")
+    elif more == len(fuel_gaps):
+        count = "all four" if more == 4 else f"all {more}"
+        first = f"Contract cost more than spot for {count} fuels in {words}"
+    else:
+        first = f"Contract cost more than spot for {more} of {len(fuel_gaps)} fuels in {words}"
+    plants = int(one["plants"])
+    if plants:
+        whose = "1 plant's" if plants == 1 else f"{plants} plants'"
+        second = (f"buying {whose} contract volumes at spot would have saved about "
+                  f"{millions(one['saving'])}")
+    else:
+        second = "no plant's own prices show a saving from buying at spot"
+    return f"{first}; {second}."
+
+
+def contract_tiles(year, state, fuel, one, ten, swings) -> None:
+    """Screen 4's four headline numbers."""
+    # Tiles. Each against a comparison; 2025 is partial, so it shows none against 2024.
+    count_delta = saving_delta = None
+    if FIRST_YEAR < year <= LAST_FULL_YEAR:
+        prior = load_estimated_saving(year - 1, year - 1, state, fuel).iloc[0]
+        count_delta = f"{int(prior['costlier'])} of {int(prior['comparisons'])} in {year - 1}"
+        change = one["saving"] - prior["saving"]
+        saving_delta = with_sign(
+            change, f"{millions(abs(change))} vs {year - 1}")
+    elif year > LAST_FULL_YEAR:
+        count_delta = saving_delta = "Partial: Jan–Nov, preliminary"
+    swing_fuel = fuel or "coal"
+    pair = swing_pair(swings, swing_fuel)
+    charts.kpi_row([
+        {"label": "Contract costlier (comparisons)", "kind": "text",
+         "value": f"{int(one['costlier'])} of {int(one['comparisons'])}", "delta": count_delta},
+        {"label": f"Estimated saving, {year}", "kind": "text",
+         "value": millions(one["saving"]), "delta": saving_delta},
+        {"label": f"Estimated saving, {TEN_YEARS}", "kind": "text",
+         "value": millions(ten["saving"]),
+         "delta": f"{millions(ten['saving'] / (LAST_FULL_YEAR - FIRST_YEAR + 1))}"
+                  " a year on average"},
+        {"label": f"{FUEL_NAME[swing_fuel]} spot price swing", "kind": "text",
+         "value": f"{pair[1]:.1%}" if pair else "–",
+         "delta": f"vs {pair[0]:.1%} on contract" if pair else None},
+    ])
 
 
 def screen_contract() -> None:
@@ -1222,65 +1285,18 @@ def screen_contract() -> None:
     swings = (swings.pivot_table(index="fuel", columns="kind", values="swing", dropna=False)
               .reindex(columns=["contract", "spot"]))
     ten_words = ", ".join([TEN_YEARS] + words.split(", ")[1:])
-    partial = year > LAST_FULL_YEAR
 
-    wide = prices_by_kind(now).droplevel("year")
-    fuel_gaps = (wide["contract"] - wide["spot"]).dropna()
-    more = int((fuel_gaps > 0).sum())
-    if len(fuel_gaps) == 0:
-        first = f"No fuel can be compared on contract and spot in {words}"
-    elif len(fuel_gaps) == 1:
-        side = "more" if more else "less"
-        first = (f"Contract {FUEL_NAME[fuel_gaps.index[0]].lower()} cost {side} than spot "
-                 f"in {words}")
-    elif more == len(fuel_gaps):
-        count = "all four" if more == 4 else f"all {more}"
-        first = f"Contract cost more than spot for {count} fuels in {words}"
-    else:
-        first = f"Contract cost more than spot for {more} of {len(fuel_gaps)} fuels in {words}"
-    plants = int(one["plants"])
-    if plants:
-        whose = "1 plant's" if plants == 1 else f"{plants} plants'"
-        second = (f"buying {whose} contract volumes at spot would have saved about "
-                  f"{charts.exact(one['saving'], 'money', 'M')}")
-    else:
-        second = "no plant's own prices show a saving from buying at spot"
-    charts.takeaway(f"{first}; {second}.")
+    charts.takeaway(contract_takeaway(now, one, words))
+    contract_tiles(year, state, fuel, one, ten, swings)
 
-    # Tiles. Each against a comparison; 2025 is partial, so it shows none against 2024.
-    count_delta = saving_delta = None
-    if FIRST_YEAR < year <= LAST_FULL_YEAR:
-        prior = load_estimated_saving(year - 1, year - 1, state, fuel).iloc[0]
-        count_delta = f"{int(prior['costlier'])} of {int(prior['comparisons'])} in {year - 1}"
-        change = one["saving"] - prior["saving"]
-        saving_delta = with_sign(
-            change, f"{charts.exact(abs(change), 'money', 'M')} vs {year - 1}")
-    elif partial:
-        count_delta = saving_delta = "Partial: Jan–Nov, preliminary"
-    swing_fuel = fuel or "coal"
-    pair = swing_pair(swings, swing_fuel)
-    charts.kpi_row([
-        {"label": "Contract costlier (comparisons)", "kind": "text",
-         "value": f"{int(one['costlier'])} of {int(one['comparisons'])}", "delta": count_delta},
-        {"label": f"Estimated saving, {year}", "kind": "text",
-         "value": charts.exact(one["saving"], "money", "M"), "delta": saving_delta},
-        {"label": f"Estimated saving, {TEN_YEARS}", "kind": "text",
-         "value": charts.exact(ten["saving"], "money", "M"),
-         "delta": f"{charts.exact(ten['saving'] / (LAST_FULL_YEAR - FIRST_YEAR + 1), 'money', 'M')}"
-                  " a year on average"},
-        {"label": f"{FUEL_NAME[swing_fuel]} spot price swing", "kind": "text",
-         "value": f"{pair[1]:.1%}" if pair else "–",
-         "delta": f"vs {pair[0]:.1%} on contract" if pair else None},
-    ])
-
-    no_cost = price_section(now, history, words)
+    tolling_no_cost = price_section(now, history, words)
     unlabelled = unlabelled_line(now, year)
     costlier = plants_section(gaps, one, words)
     savings_section(costlier, one, ten, swings, words, ten_words)
 
     missing = [f"no contract label ({deliveries(unlabelled)} in {words})"]
-    if no_cost:
-        missing.append(no_cost)
+    if tolling_no_cost:
+        missing.append(tolling_no_cost)
     charts.missing_data(
         "; ".join(missing) + ". Same-plant comparisons and the saving use priced deliveries only.")
     charts.change_box(contract_change(costlier, one, swings, words, ten_words))
