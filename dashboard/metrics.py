@@ -329,3 +329,51 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+def fuel_share_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                       end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """M13 trend: each fuel's share of energy bought (M2), by year.
+
+    Columns: year, fuel, mmbtu, share. One row per fuel and year, ordered by
+    year then fuel. `share` is a fraction of that year's total M2 over all
+    deliveries; deliveries with no fuel group are their own row, fuel
+    "unclassified", so each year's shares add up to 1. Trend years run
+    2015-2024 only: years outside that range are never returned. `state`
+    limits it to one state.
+    """
+    raise NotImplementedError("Issue #17")
+
+
+def fuel_share_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M13 by state: each fuel's share of energy bought (M2) in each state, one year.
+
+    Columns: state, fuel, mmbtu, share. One row per state and fuel, ordered by
+    state then fuel. `share` is a fraction of that state's total M2 that year
+    (no-group deliveries are fuel "unclassified"), so each state's shares add
+    up to 1.
+    """
+    raise NotImplementedError("Issue #17")
+
+
+def gas_coal_lead_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M13 state count: in how many states gas or coal is the larger share of energy.
+
+    One row. Columns: states (states with any delivery that year), gas_leads,
+    coal_leads, neither (gas and coal energy equal, including states that
+    buy neither). The three counts add up to `states`.
+    """
+    raise NotImplementedError("Issue #17")
+
+
+def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                      end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """M13 crossover: the year gas overtook coal as the larger share of energy.
+
+    One row. Columns: year, gas_share, coal_share (fractions, for that year).
+    The year is the first in the range from which gas's share is above
+    coal's in that year and every later year of the range. No such year (or
+    gas ahead from the start): no rows. Range 2015-2024 only, as in
+    fuel_share_by_year.
+    """
+    raise NotImplementedError("Issue #17")
