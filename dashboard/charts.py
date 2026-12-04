@@ -30,10 +30,11 @@ TEXT = "#1F2933"
 # d3 formats for chart labels, Python formats for headline numbers. Money
 # under $10 keeps its cents: a $5.65 average order must not read as $6.
 _D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f", "score": ".2f",
-       "price": "$,.3f"}
+       "price": "$,.3f", "index": ".1f"}
 _PY = {
     "money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}",
     "score": "{:.2f}", "price": "${:,.3f}",
+    "index": "{:.1f}",  # an index (start year = 100): 121.4
 }
 
 
