@@ -878,3 +878,141 @@ def single_supplier_plants(
         ORDER BY fuel, plant_id
     """
     return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+# --- Same months, same plants (M20) -----------------------------------------
+
+
+# Shared by the three M20 functions. `deliveries` keeps January–November of
+# the two years (2025 has no December yet); `by_plant` then has one row per
+# plant, with each year's figures side by side.
+_SAME_MONTHS_PLANTS = f"""
+    WITH deliveries AS (
+        SELECT plant_id, state, total_fuel_cost,
+               {MMBTU} AS mmbtu,
+               CASE WHEN total_fuel_cost IS NOT NULL THEN {MMBTU} END AS priced_mmbtu,
+               EXTRACT(YEAR FROM report_date) = :base_year AS is_base,
+               EXTRACT(YEAR FROM report_date) = :year AS is_year
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) IN (:base_year, :year)
+          AND EXTRACT(MONTH FROM report_date) <= 11
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+    ),
+    by_plant AS (
+        SELECT plant_id,
+               MIN(state) AS state,
+               BOOL_OR(is_base) AS in_base,
+               BOOL_OR(is_year) AS in_year,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_base), 0) AS base_spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_base), 0) AS base_mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_base), 0) AS base_priced_mmbtu,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_year), 0) AS spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_year), 0) AS mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_year), 0) AS priced_mmbtu
+        FROM deliveries
+        GROUP BY plant_id
+    )
+"""
+
+
+def _same_months_params(year, base_year, state, fuel) -> dict:
+    return {"year": year, "base_year": base_year, "state": state, "fuel": fuel}
+
+
+def same_months_tiles(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+    same_plants: bool = True,
+) -> pd.DataFrame:
+    """M20 tiles: M1–M3 for January–November of `base_year` and `year`, as one row.
+
+    With `same_plants`, only plants with a delivery in January–November of
+    both years (within the state / fuel selection) count; without it, every
+    plant counts.
+
+    Columns: base_plants, plants (plants counted in each year), base_spend,
+    spend ($, M1), spend_change, base_mmbtu, mmbtu (M2), mmbtu_change,
+    base_cost_per_mmbtu, cost_per_mmbtu (M3), cost_change (changes are
+    fractions of the base-year figure) and note ("plants differ between
+    years" when `same_plants` is off, otherwise "").
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS},
+        totals AS (
+            SELECT COUNT(*) FILTER (WHERE in_base)::int AS base_plants,
+                   COUNT(*) FILTER (WHERE in_year)::int AS plants,
+                   SUM(base_spend) AS base_spend, SUM(spend) AS spend,
+                   SUM(base_mmbtu) AS base_mmbtu, SUM(mmbtu) AS mmbtu,
+                   SUM(base_spend) / NULLIF(SUM(base_priced_mmbtu), 0) AS base_cost_per_mmbtu,
+                   SUM(spend) / NULLIF(SUM(priced_mmbtu), 0) AS cost_per_mmbtu
+            FROM by_plant
+            WHERE NOT :same_plants OR (in_base AND in_year)
+        )
+        SELECT base_plants, plants,
+               base_spend, spend, spend / NULLIF(base_spend, 0) - 1 AS spend_change,
+               base_mmbtu, mmbtu, mmbtu / NULLIF(base_mmbtu, 0) - 1 AS mmbtu_change,
+               base_cost_per_mmbtu, cost_per_mmbtu,
+               cost_per_mmbtu / NULLIF(base_cost_per_mmbtu, 0) - 1 AS cost_change,
+               CASE WHEN :same_plants THEN '' ELSE 'plants differ between years' END AS note
+        FROM totals
+    """
+    params = _same_months_params(year, base_year, state, fuel)
+    return read_sql(engine, sql, {**params, "same_plants": same_plants})
+
+
+def same_months_plants(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 plant list: one row per plant with a January–November delivery in either year.
+
+    Columns: plant_id, plant_name, state, status ("included" = both years,
+    "not_yet_reported" = `base_year` only, "new" = `year` only), base_spend,
+    base_mmbtu, spend and mmbtu (that plant's January–November M1 and M2;
+    mmbtu is 0 in a year it did not report).
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS}
+        SELECT b.plant_id, p.plant_name, b.state,
+               CASE WHEN in_base AND in_year THEN 'included'
+                    WHEN in_base THEN 'not_yet_reported'
+                    ELSE 'new' END AS status,
+               base_spend, base_mmbtu, spend, mmbtu
+        FROM by_plant AS b
+        LEFT JOIN plant AS p ON p.plant_id = b.plant_id
+        ORDER BY base_spend DESC, spend DESC, b.plant_id
+    """
+    return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
+
+
+def same_months_left_out(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 summary of the plants left out of the comparison, as one row.
+
+    Columns: left_out_plants (reported in January–November of `base_year`,
+    not of `year`), left_out_energy_share (their fraction of all
+    `base_year` January–November M2), left_out_spend (their `base_year`
+    January–November M1) and new_plants (reported only in `year`).
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS}
+        SELECT COUNT(*) FILTER (WHERE NOT in_year)::int AS left_out_plants,
+               COALESCE(SUM(base_mmbtu) FILTER (WHERE NOT in_year), 0)
+                   / NULLIF(SUM(base_mmbtu), 0) AS left_out_energy_share,
+               COALESCE(SUM(base_spend) FILTER (WHERE NOT in_year), 0) AS left_out_spend,
+               COUNT(*) FILTER (WHERE NOT in_base)::int AS new_plants
+        FROM by_plant
+    """
+    return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
