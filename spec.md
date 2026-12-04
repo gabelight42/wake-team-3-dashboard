@@ -150,8 +150,9 @@ Check on the data: 348,600 priced deliveries; total priced spend 2015–2025 is 
 |---|---|---|
 | `fuel_receipt` | `fuel_receipt_id`, `report_date`, `plant_id`, `state`, `contract_type_code`, `fuel_group_code`, `supplier_name`, `fuel_received_units`, `fuel_mmbtu_per_unit`, `total_fuel_cost`, `data_maturity` | M1–M9, M11–M14, M18, M19 |
 | `retail_sales` | `state`, `report_year`, `customer_class`, `service_type`, `sales_revenue`, `sales_mwh` | M10, M15–M17 |
+| `plant` | `plant_id`, `plant_name` | plant names in plant lists (M20 and other screens that name a plant) |
 
-Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu` (rebuilt from cost and energy), `generation_fuel`, `generator_year`, `plant`, `plant_year`, `utility`, `utility_year`.
+Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu` (rebuilt from cost and energy), `generation_fuel`, `generator_year`, `plant_year`, `utility`, `utility_year`.
 
 ## Screens and interactions
 
