@@ -1292,7 +1292,8 @@ FUEL_LABELS = {
 CANNOT_BE_KNOWN = "cannot be known"
 
 
-def _limitation(line, label, total, part, screens, mmbtu=None, amount=None) -> dict:
+def _limitation(line, label, total, part, screens, mmbtu=None, amount=None,
+                unpriced_mmbtu=None, note="") -> dict:
     """One row of the limitations note; no total means nothing can be said."""
     known = bool(total > 0)
     blank = float("nan")
@@ -1304,8 +1305,9 @@ def _limitation(line, label, total, part, screens, mmbtu=None, amount=None) -> d
         "mmbtu": mmbtu if known and mmbtu is not None else blank,
         "amount": amount if known and amount is not None else blank,
         "total": total if known else blank,
+        "unpriced_mmbtu": unpriced_mmbtu if known and unpriced_mmbtu is not None else blank,
         "screens": screens,
-        "note": "" if known else CANNOT_BE_KNOWN,
+        "note": note if known else CANNOT_BE_KNOWN,
     }
 
 
@@ -1325,8 +1327,13 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
                (blank for unpriced lines, whose cost is not reported)
       total    the base of `share`: MMBtu, or all customer revenue ($)
       screens  list of screen numbers the gap affects
-      note     "cannot be known" when known is False, otherwise empty
-    share, mmbtu, amount and total are blank when known is False.
+      unpriced_mmbtu
+               Unattributed energy with no cost reported, which `amount` does
+               not cover (blank for other lines)
+      note     "cannot be known" when known is False; "spend cannot be known"
+               when there is Unattributed energy but none of it has a cost
+               (amount is then blank); otherwise empty
+    share, mmbtu, amount, total and unpriced_mmbtu are blank when known is False.
     """
     fuels = [fuel] if fuel else list(FUEL_LABELS)
     deliveries = read_sql(
@@ -1338,7 +1345,14 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
                COALESCE(SUM(mmbtu) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
                    AS unattributed_mmbtu,
                COALESCE(SUM(cost) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
-                   AS unattributed_spend
+                   AS unattributed_spend,
+               (COUNT(*) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'))::int
+                   AS unattributed_deliveries,
+               (COUNT(cost) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'))::int
+                   AS unattributed_priced_deliveries,
+               COALESCE(SUM(mmbtu) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'
+                                           AND cost IS NULL), 0)::float8
+                   AS unattributed_unpriced_mmbtu
         FROM deliveries
         WHERE {_IN_SCOPE}
         GROUP BY fuel
@@ -1369,10 +1383,16 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
             total=of_fuel["mmbtu"].sum(), part=unpriced, mmbtu=unpriced, screens=[1, 2, 3, 4, 5, 6],
         ))
     unattributed = deliveries["unattributed_mmbtu"].sum()
+    # Deliveries with none priced have an unknown spend, which is not $0.
+    none_priced = (deliveries["unattributed_deliveries"].sum() > 0
+                   and deliveries["unattributed_priced_deliveries"].sum() == 0)
     rows.append(_limitation(
         "unattributed", "Unattributed supplier (spot gas)",
         total=deliveries["mmbtu"].sum(), part=unattributed, mmbtu=unattributed,
-        amount=deliveries["unattributed_spend"].sum(), screens=[3, 6],
+        amount=None if none_priced else deliveries["unattributed_spend"].sum(),
+        unpriced_mmbtu=deliveries["unattributed_unpriced_mmbtu"].sum(),
+        note=f"spend {CANNOT_BE_KNOWN}" if none_priced else "",
+        screens=[3, 6],
     ))
     # Customer sales are not split by fuel, so a fuel filter leaves nothing to measure.
     rows.append(_limitation(

@@ -145,3 +145,37 @@ def test_ac41_lines_are_recomputed_under_a_filter(engine):
     assert not dc.loc["unattributed", "known"]
     assert "cannot be known" in dc.loc["unattributed", "note"]
     assert dc.loc["customer_revenue", "known"]
+
+
+def _unattributed_raw(engine, year, state):
+    return read_sql(
+        engine,
+        """
+        SELECT COUNT(total_fuel_cost)::int AS priced_deliveries,
+               SUM(fuel_received_units * fuel_mmbtu_per_unit)::float8 AS mmbtu,
+               COALESCE(SUM(fuel_received_units * fuel_mmbtu_per_unit)
+                        FILTER (WHERE total_fuel_cost IS NULL), 0)::float8 AS unpriced_mmbtu
+        FROM fuel_receipt
+        WHERE LOWER(supplier_name) = :various
+          AND EXTRACT(YEAR FROM report_date) = :year AND state = :state
+        """,
+        {"various": VARIOUS, "year": year, "state": state},
+    ).iloc[0]
+
+
+def test_ac41_unattributed_spend_cannot_be_known_when_nothing_is_priced(engine):
+    want = _unattributed_raw(engine, 2025, "FL")
+    assert want["priced_deliveries"] == 0 and want["mmbtu"] > 0
+    row = _lines(engine, 2025, "FL").loc["unattributed"]
+    assert row["known"]  # the share of energy is still known
+    assert row["mmbtu"] == pytest.approx(want["mmbtu"])
+    assert pd.isna(row["amount"])
+    assert "spend cannot be known" in row["note"]
+
+
+def test_ac41_unattributed_line_says_how_much_energy_has_no_cost(engine):
+    want = _unattributed_raw(engine, 2024, "FL")
+    assert 0 < want["unpriced_mmbtu"] < want["mmbtu"]
+    row = _lines(engine, 2024, "FL").loc["unattributed"]
+    assert row["unpriced_mmbtu"] == pytest.approx(want["unpriced_mmbtu"])
+    assert row["amount"] > 0 and row["note"] == ""
