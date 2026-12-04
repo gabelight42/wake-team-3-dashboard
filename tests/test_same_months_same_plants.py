@@ -6,7 +6,7 @@ Expected values are the acceptance criteria in spec.md (AC-43, AC-44).
 import pytest
 
 from conftest import scalar
-from dashboard.metrics import same_months_left_out, same_months_plants, same_months_tiles
+from dashboard.metrics import read_sql, same_months_left_out, same_months_plants, same_months_tiles
 
 B = 1e9  # billions
 
@@ -123,3 +123,72 @@ def test_ac44_plant_list_shows_left_out_and_new_plants(engine):
     assert round(float(left["left_out_energy_share"]) * 100, 1) == 6.4
     assert round(float(left["left_out_spend"]) / B, 2) == 3.17
     assert int(left["new_plants"]) == 3
+
+
+# --- Review fixes on pull request #53 ---------------------------------------
+
+
+@pytest.mark.parametrize("state, fuel", [(None, None), ("TX", None), (None, "coal")])
+def test_same_months_unpriced_energy_reconciles_to_independent_sql(engine, state, fuel):
+    """G4: the tiles say how much energy has no cost reported."""
+    p = {"year": 2025, "base_year": 2024, "state": state, "fuel": fuel}
+    for same_plants, plant_set in ((True, BOTH), (False, None)):
+        tiles = same_months_tiles(engine, same_plants=same_plants, **p).iloc[0]
+        for prefix, year_param in (("base_", "base_year"), ("", "year")):
+            _, mmbtu, priced = _totals(engine, year_param, p, plant_set)
+            assert round(float(tiles[f"{prefix}unpriced_mmbtu"])) == round(mmbtu - priced)
+            assert round(float(tiles[f"{prefix}unpriced_share"]), 9) == round((mmbtu - priced) / mmbtu, 9)
+
+
+def _per_plant(year_param, prefix):
+    """One year's figures for each plant, by explicit date range."""
+    inside = (f"report_date >= make_date(:{year_param}, 1, 1) "
+              f"AND report_date < make_date(:{year_param}, 12, 1)")
+    energy = "fuel_received_units * fuel_mmbtu_per_unit"
+    return f"""
+        COUNT(*) FILTER (WHERE {inside}) AS {prefix}deliveries,
+        CASE WHEN COUNT(*) FILTER (WHERE {inside}) = 0 THEN 0
+             ELSE SUM(total_fuel_cost) FILTER (WHERE {inside}) END AS {prefix}spend,
+        COALESCE(SUM({energy}) FILTER (WHERE {inside}), 0) AS {prefix}mmbtu,
+        COALESCE(SUM({energy}) FILTER (WHERE {inside} AND total_fuel_cost IS NULL), 0)
+            AS {prefix}unpriced_mmbtu,
+        SUM(total_fuel_cost) FILTER (WHERE {inside})
+            / NULLIF(SUM({energy}) FILTER (WHERE {inside} AND total_fuel_cost IS NOT NULL), 0)
+            AS {prefix}cost_per_mmbtu
+    """
+
+
+@pytest.mark.parametrize("state, fuel", [(None, None), ("TX", None), (None, "coal")])
+def test_same_months_plant_list_reconciles_plant_by_plant(engine, state, fuel):
+    """Each plant's name, state, status and figures; no cost reported is blank, not $0."""
+    p = {"year": 2025, "base_year": 2024, "state": state, "fuel": fuel}
+    sql = f"""
+        SELECT plant_id,
+               (SELECT plant_name FROM plant WHERE plant.plant_id = r.plant_id) AS plant_name,
+               MIN(state) AS state,
+               {_per_plant('base_year', 'base_')},
+               {_per_plant('year', '')}
+        FROM fuel_receipt AS r
+        WHERE ({_window('base_year')}) OR ({_window('year')})
+        GROUP BY plant_id
+    """
+    expected = read_sql(engine, sql, p).set_index("plant_id").sort_index()
+    listed = same_months_plants(engine, **p).set_index("plant_id").sort_index()
+    assert list(listed.index) == list(expected.index)
+
+    status = [
+        "included" if b and n else "not_yet_reported" if b else "new"
+        for b, n in zip(expected["base_deliveries"], expected["deliveries"])
+    ]
+    assert list(listed["status"]) == status
+    for column in ("plant_name", "state"):
+        assert list(listed[column]) == list(expected[column]), column
+    for prefix in ("base_", ""):
+        for name, places in (("spend", 2), ("mmbtu", 0), ("unpriced_mmbtu", 0), ("cost_per_mmbtu", 6)):
+            column = prefix + name
+            got = listed[column].astype(float)
+            want = expected[column].astype(float)
+            assert list(got.isna()) == list(want.isna()), column
+            assert list(got.dropna().round(places)) == pytest.approx(
+                list(want.dropna().round(places)), abs=10 ** -places
+            ), column
