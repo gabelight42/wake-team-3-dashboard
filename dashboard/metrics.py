@@ -775,3 +775,38 @@ def top5_share_by_fuel(
         ORDER BY fuel
     """
     return read_sql(engine, sql, _filter_params(year, state, None))
+
+
+def supply_at_risk(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: each fuel's largest named supplier and what it delivered.
+
+    The "bad year" test: the energy and spend exposed if that one supplier
+    stopped delivering. Suppliers are matched as in M7 and ranked by named
+    MMBtu within each fuel; Unattributed is left out. Columns: fuel
+    (`fuel_group_code`), supplier (display name as in M7), mmbtu (M2 basis)
+    and spend (M1: priced deliveries only). One row per fuel. This shows
+    exposure only: the data shows who delivered, not who else could have.
+    """
+    raise NotImplementedError("Issue #21")
+
+
+def single_supplier_plants(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: for each plant and fuel, how much rests on its largest named supplier.
+
+    One row per plant × fuel with named energy above zero. Columns: plant_id,
+    fuel, supplier (that plant's largest named supplier, display name as in
+    M7), supplier_mmbtu, named_mmbtu (the plant's named energy for the fuel),
+    share (supplier_mmbtu ÷ named_mmbtu) and over_half (share above 0.5).
+    Unattributed energy is left out of both sides of the share.
+    """
+    raise NotImplementedError("Issue #21")
