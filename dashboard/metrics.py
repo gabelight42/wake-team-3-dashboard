@@ -1281,6 +1281,32 @@ def same_months_left_out(
 
 # --- Data limitations (Issue #28) -------------------------------------------
 
+FIRST_YEAR = 2015
+FUEL_LABELS = {
+    "natural_gas": "Natural gas",
+    "coal": "Coal",
+    "petroleum": "Petroleum",
+    "petroleum_coke": "Petroleum coke",
+}
+CANNOT_BE_KNOWN = "cannot be known"
+
+
+def _limitation(line, label, total, part, screens, mmbtu=None, amount=None) -> dict:
+    """One row of the limitations note; no total means nothing can be said."""
+    known = bool(total > 0)
+    nothing = float("nan")
+    return {
+        "line": line,
+        "label": label,
+        "known": known,
+        "share": part / total if known else nothing,
+        "mmbtu": mmbtu if known and mmbtu is not None else nothing,
+        "amount": amount if known and amount is not None else nothing,
+        "total": total if known else nothing,
+        "screens": screens,
+        "note": "" if known else CANNOT_BE_KNOWN,
+    }
+
 
 def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
                      state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
@@ -1301,4 +1327,56 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
       note     "cannot be known" when known is False, otherwise empty
     share, mmbtu, amount and total are blank when known is False.
     """
-    raise NotImplementedError("Issue #28")
+    fuels = [fuel] if fuel else list(FUEL_LABELS)
+    deliveries = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"""
+        SELECT fuel,
+               COALESCE(SUM(mmbtu), 0)::float8 AS mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE cost IS NULL), 0)::float8 AS unpriced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
+                   AS unattributed_mmbtu,
+               COALESCE(SUM(cost) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
+                   AS unattributed_spend
+        FROM deliveries
+        WHERE {_IN_SCOPE}
+        GROUP BY fuel
+        """,
+        _bridge_params(year, state, fuel),
+    )
+    sales = read_sql(
+        engine,
+        """
+        SELECT COALESCE(SUM(sales_revenue), 0)::float8 AS revenue,
+               COALESCE(SUM(sales_revenue) FILTER (WHERE service_type <> 'bundled'), 0)::float8
+                   AS left_out
+        FROM retail_sales
+        WHERE sales_revenue > 0
+          AND report_year BETWEEN COALESCE(CAST(:year AS integer), :first)
+                              AND COALESCE(CAST(:year AS integer), :last)
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        """,
+        {"year": year, "state": state, "first": FIRST_YEAR, "last": PARTIAL_YEAR - 1},
+    ).iloc[0]
+
+    rows = []
+    for key in fuels:
+        of_fuel = deliveries[deliveries["fuel"] == key]
+        gap = of_fuel["unpriced_mmbtu"].sum()
+        rows.append(_limitation(
+            f"unpriced_{key}", f"{FUEL_LABELS[key]}: energy with no cost reported",
+            total=of_fuel["mmbtu"].sum(), part=gap, mmbtu=gap, screens=[1, 2, 3, 4, 5, 6],
+        ))
+    gap = deliveries["unattributed_mmbtu"].sum()
+    rows.append(_limitation(
+        "unattributed", "Unattributed supplier (spot gas)",
+        total=deliveries["mmbtu"].sum(), part=gap, mmbtu=gap,
+        amount=deliveries["unattributed_spend"].sum(), screens=[3, 6],
+    ))
+    # Customer sales are not split by fuel, so a fuel filter leaves nothing to measure.
+    rows.append(_limitation(
+        "customer_revenue", "Customer revenue left out of customer prices",
+        total=0 if fuel else sales["revenue"], part=sales["left_out"],
+        amount=sales["left_out"], screens=[5],
+    ))
+    return pd.DataFrame(rows)
