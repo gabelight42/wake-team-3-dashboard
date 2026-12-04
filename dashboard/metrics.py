@@ -44,6 +44,18 @@ MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
 # so "J.P. Morgan" and "jp morgan" count as one supplier (M7, M8).
 SUPPLIER_KEY = "REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g')"
 
+# Abbreviations that title case would spell wrongly ("Gunvor Usa Llc").
+NAME_ABBREVIATIONS = ("LLC", "LP", "LLP", "INC", "USA", "BP")
+
+
+def _display_name(column: str) -> str:
+    """SQL for a supplier name in title case, abbreviations in capitals."""
+    sql = f"INITCAP({column})"
+    for abbr in NAME_ABBREVIATIONS:
+        sql = f"REGEXP_REPLACE({sql}, '\\m{abbr.title()}\\M', '{abbr}', 'g')"
+    return sql
+
+
 # Unattributed spot gas: one catch-all name, never ranked as a supplier.
 UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
 NAMED_SUPPLIER = f"""
@@ -597,7 +609,7 @@ def supplier_share(
             GROUP BY key
         )
         SELECT ROW_NUMBER() OVER (ORDER BY mmbtu DESC, key)::int AS rank,
-               INITCAP(spelling) AS supplier,
+               {_display_name('spelling')} AS supplier,
                mmbtu::float8 AS mmbtu,
                (mmbtu / NULLIF(SUM(mmbtu) OVER (), 0))::float8 AS share
         FROM by_supplier
