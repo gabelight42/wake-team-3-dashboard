@@ -90,7 +90,7 @@ State       [All    v]      | [Gas leads coal in 33 states vs 19]
                             | Gas has led coal every year since 2018 (50.7% vs 48.5%)
                             |   Q4 · line of fuel share by year · table: gas leads in 33 states
                             |        (19 in 2015)
-                            | Gas got 15% cheaper since 2015; coal, petroleum and coke rose
+                            | Gas got 15.2% cheaper since 2015; coal, petroleum and coke rose
                             |   Q5 · ranked bars of % change by fuel · table by state
                             | Mix added $0.053, prices took away $0.023: net +$0.030
                             |   Q6 · ranked bars: price effect, mix effect, total
