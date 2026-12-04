@@ -73,5 +73,6 @@ def test_reachable_database_page_unchanged():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=30).run()
     assert not app.exception
     assert not app.error
-    assert app.success[0].value.startswith("Connected to **")
-    assert len(app.info) == 1
+    # The dashboard is drawn: its Screen menu is there (Issue #30 replaced the
+    # template's "Connected to" placeholder page; change approved by Kylie Judy).
+    assert [r for r in app.radio if r.key == "screen"]

@@ -1,43 +1,301 @@
 """The dashboard's screens. Run it with:  streamlit run streamlit_app.py
 
-This page is the template's starting point. It proves the app reads your
-team's database, and it is what the roadmap's hello-world deploy puts
-online. Replace it with the screens your spec describes and design.md draws;
-keep every query in dashboard/metrics.py and draw every chart with
-dashboard/charts.py.
+Every query lives in dashboard/metrics.py and every headline, tile and chart
+is drawn with dashboard/charts.py, as design.md draws each screen.
 
 Rule for a public app on a shared login: no box where a viewer can type SQL.
 Filters (dropdowns, sliders, dates) pass values to the queries as parameters.
 """
 
+import pandas as pd
 import streamlit as st
 
-from dashboard import db, metrics
+from dashboard import charts, db, metrics
 
-st.set_page_config(page_title="Dashboard", layout="wide")
+st.set_page_config(page_title="Meridian Power fuel procurement", layout="wide")
 
 # Shown instead of a technical error when the server is down, unreachable,
 # or too slow (queries stop at 30 seconds).
 DATA_UNAVAILABLE = "We can't reach the data right now. Try again in a minute."
 
+SCREENS = ["1 Where the money goes"]
 
+FIRST_YEAR = 2015
+PARTIAL_2025 = "2025 (Partial: Jan–Nov, preliminary)"
+YEARS = [str(y) for y in range(FIRST_YEAR, 2025)] + [PARTIAL_2025]
+
+# Fuel filter: the name a viewer sees -> the database's fuel_group_code.
+FUELS = {"Natural gas": "natural_gas", "Coal": "coal",
+         "Petroleum": "petroleum", "Petroleum coke": "petroleum_coke"}
+FUEL_NAME = {code: name for name, code in FUELS.items()} | {"unclassified": "Unclassified"}
+# The short fuel word in a state-and-fuel pair label: "TX gas", "NC coal".
+FUEL_SHORT = {"natural_gas": "gas", "coal": "coal",
+              "petroleum": "petroleum", "petroleum_coke": "petroleum coke"}
+
+
+# ---------------------------------------------------------------- loaders
 # Cached for ten minutes: every viewer shares one answer instead of each
 # sending the same query to the server.
+
+
 @st.cache_data(ttl=600)
 def load_about():
     return metrics.about(db.get_engine())
 
 
-st.title("Dashboard")
+@st.cache_data(ttl=600)
+def load_states():
+    return metrics.states(db.get_engine())["state"].tolist()
+
+
+@st.cache_data(ttl=600)
+def load_spend_tiles(year, state, fuel):
+    return metrics.spend_tiles(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_spend_by_fuel(year, state, fuel):
+    return metrics.spend_by_fuel(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_state_fuel_ranking(year, state, fuel):
+    return metrics.state_fuel_ranking(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_above_going_rate(year, state, fuel):
+    return metrics.above_going_rate(db.get_engine(), year, state, fuel)
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def year_state_fuel(key: str) -> tuple[int, str | None, str | None, str]:
+    """The sidebar's Year, State and Fuel filters.
+
+    Returns the year, the state and fuel code (None for "All"), and the
+    filters in words for captions ("2024", "2024, TX, coal").
+    """
+    year_choice = st.sidebar.selectbox("Year", YEARS, index=YEARS.index("2024"), key=f"{key}_year")
+    state_choice = st.sidebar.selectbox("State", ["All"] + load_states(), key=f"{key}_state")
+    fuel_choice = st.sidebar.selectbox("Fuel", ["All"] + list(FUELS), key=f"{key}_fuel")
+    year = int(year_choice[:4])
+    state = None if state_choice == "All" else state_choice
+    fuel = FUELS.get(fuel_choice)
+    words = [year_choice]
+    if state:
+        words.append(state)
+    if fuel:
+        words.append(fuel_choice.lower())
+    return year, state, fuel, ", ".join(words)
+
+
+def with_pair_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Add a "pair" column naming each state-and-fuel row the way charts show it: "TX gas"."""
+    df["pair"] = df["state"] + " " + df["fuel"].map(FUEL_SHORT).fillna(df["fuel"])
+    return df
+
+
+def pairs(n: int) -> str:
+    return f"{n} state-and-fuel pair" + ("" if n == 1 else "s")
+
+
+def listed(names: list[str]) -> str:
+    """Names as a sentence would list them: "FL gas, NC gas and CA gas"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def make(n: int) -> str:
+    """The verb after a count: "1 makes", "13 make"."""
+    return "makes" if n == 1 else "make"
+
+
+def table(rows: dict) -> None:
+    """Exact values someone will look up (design.md: a table)."""
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------- Screen 1
+
+
+def no_cost_reported(tiles: pd.Series, words: str) -> None:
+    """Screen 1 for a selection where energy was bought but no cost was reported.
+
+    Spend, prices and rankings need costs, so the page says so plainly and
+    shows only what is known: the energy bought.
+    """
+    energy = charts.exact(tiles["mmbtu"], "count", "B" if tiles["mmbtu"] >= 1e9 else "M")
+    charts.takeaway(f"No cost was reported for {words}, so spend and prices can't be shown")
+    charts.kpi_row([
+        {"label": "Energy bought (MMBtu)", "value": tiles["mmbtu"], "kind": "count"},
+        {"label": "Energy with no cost reported", "value": tiles["unpriced_share"],
+         "kind": "percent"},
+    ])
+    charts.missing_data(
+        f"{energy} MMBtu ({charts.fmt(tiles['unpriced_share'], 'percent')}) of energy bought "
+        "has no cost reported, so this selection has no spend, prices or rankings."
+    )
+    charts.change_box(
+        f"ask the plants behind these {energy} MMBtu to report their fuel costs; "
+        "until they do, this spend is invisible to price reviews."
+    )
+
+
+
+def screen_money() -> None:
+    year, state, fuel, words = year_state_fuel("s1")
+    tiles = load_spend_tiles(year, state, fuel).iloc[0]
+    if pd.isna(tiles["mmbtu"]):
+        charts.nothing_to_show()
+        return
+    if pd.isna(tiles["spend"]):
+        no_cost_reported(tiles, words)
+        return
+    by_fuel = load_spend_by_fuel(year, state, fuel).fillna(
+        {"spend": 0, "spend_share": 0, "mmbtu": 0, "energy_share": 0})
+    by_fuel["name"] = by_fuel["fuel"].map(FUEL_NAME)
+    ranking = with_pair_labels(load_state_fuel_ranking(year, state, fuel))
+    above = with_pair_labels(load_above_going_rate(year, state, fuel))
+
+    top_n = min(10, len(ranking))
+    top_share = ranking["cumulative_share"].iloc[top_n - 1] if top_n else 0
+    total_above = above["above_amount"].sum()
+    lead = by_fuel.iloc[0]
+
+    above_words = (f"{charts.fmt(total_above, 'money')} was paid above the going rate"
+                   if len(above) else "nothing was paid above the going rate")
+    charts.takeaway(
+        f"{lead['name']} is {charts.fmt(lead['spend_share'], 'percent')} of fuel spend; "
+        f"{pairs(top_n)} {'carries' if top_n == 1 else 'carry'} "
+        f"{charts.fmt(top_share, 'percent')} of it, and {above_words}."
+    )
+
+    # Tiles, each against last year. 2025 is partial (Jan–Nov), so a raw
+    # comparison with a full 2024 would mislead: its tiles show no change.
+    prior = None
+    if FIRST_YEAR < year < 2025:
+        prior = load_spend_tiles(year - 1, state, fuel).iloc[0]
+
+    def change(column):
+        if prior is None or pd.isna(prior[column]) or pd.isna(tiles[column]):
+            return None
+        return tiles[column] - prior[column]
+
+    versus = f"vs {year - 1}"
+    charts.kpi_row([
+        {"label": "Fuel spend", "value": tiles["spend"], "kind": "money",
+         "delta": change("spend"), "versus": versus},
+        {"label": "Energy bought (MMBtu)", "value": tiles["mmbtu"], "kind": "count",
+         "delta": change("mmbtu"), "versus": versus},
+        {"label": "Cost per MMBtu", "value": tiles["cost_per_mmbtu"], "kind": "money",
+         "delta": change("cost_per_mmbtu"), "versus": versus},
+        {"label": "Energy with no cost reported", "value": tiles["unpriced_share"],
+         "kind": "percent", "delta": change("unpriced_share"), "versus": versus},
+    ])
+    if year == 2025:
+        st.caption("2025 is partial (Jan–Nov), so the tiles show no change against 2024; "
+                   "the like-for-like comparison comes with the \"Same months, same plants\" "
+                   "switch.")
+    st.caption(charts.safe(
+        f"Exact figures, {words}: spend {charts.exact(tiles['spend'], 'money', 'B')}; "
+        f"energy bought {charts.exact(tiles['mmbtu'], 'count', 'B')} MMBtu; cost "
+        f"{charts.exact(tiles['cost_per_mmbtu'], 'money', '')} per MMBtu, from priced "
+        f"deliveries only ({charts.exact(tiles['priced_mmbtu'], 'count', 'B')} MMBtu)."
+    ))
+
+    # Q1: which fuels carry the spend.
+    charts.headline(
+        f"{lead['name']} is {charts.fmt(lead['spend_share'], 'percent')} of spend and "
+        f"{charts.fmt(lead['energy_share'], 'percent')} of energy bought",
+        f"Share of spend (priced deliveries) and of energy bought (MMBtu), by fuel, {words}.",
+    )
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Share of spend**")
+        charts.show(charts.ranked_bar(by_fuel, "name", "spend_share", kind="percent"))
+    with right:
+        st.markdown("**Share of energy**")
+        charts.show(charts.ranked_bar(by_fuel, "name", "energy_share", kind="percent"))
+    table({
+        "Fuel": by_fuel["name"],
+        "Spend": [charts.exact(v, "money", "B") for v in by_fuel["spend"]],
+        "Share of spend": [charts.fmt(v, "percent") for v in by_fuel["spend_share"]],
+        "Energy bought (MMBtu)": [charts.exact(v, "count", "B") for v in by_fuel["mmbtu"]],
+        "Share of energy": [charts.fmt(v, "percent") for v in by_fuel["energy_share"]],
+    })
+
+    # Q2: which state-and-fuel pairs carry the spend.
+    if top_n:
+        half = int((ranking["cumulative_share"] < 0.5).sum()) + 1
+        most = int((ranking["cumulative_share"] < 0.8).sum()) + 1
+        charts.headline(
+            f"{pairs(top_n)} {make(top_n)} up "
+            f"{charts.fmt(top_share, 'percent')} of spend",
+            f"Spend by state and fuel (priced deliveries), top {top_n} of {len(ranking)}, "
+            f"{words}. {pairs(half)} {make(half)} half of spend; {most} {make(most)} 80%.",
+        )
+        top = ranking.head(10)
+        charts.show(charts.ranked_bar(top, "pair", "spend"))
+        table({
+            "State and fuel": top["pair"],
+            "Spend": [charts.exact(v, "money", "M") for v in top["spend"]],
+            "Share of spend": [charts.fmt(v, "percent") for v in top["share"]],
+            "Running total": [charts.fmt(v, "percent") for v in top["cumulative_share"]],
+        })
+
+    # Q3: where we pay more than the going rate.
+    method = ("(Price per MMBtu − that fuel's volume-weighted national price) × MMBtu bought, "
+              f"{pairs(len(above))}, {words}. Where to look first, not a guaranteed saving.")
+    if len(above):
+        first = above.iloc[0]
+        charts.headline(
+            f"{charts.exact(total_above, 'money', 'M')} was paid above the going rate, led by "
+            f"{first['pair']} ({charts.exact(first['above_amount'], 'money', 'M')})",
+            method,
+        )
+        worst = above.head(10)
+        charts.show(charts.ranked_bar(worst, "pair", "above_amount"))
+        table({
+            "State and fuel": worst["pair"],
+            "Price per MMBtu": [charts.fmt(v, "money") for v in worst["price"]],
+            "Going rate": [charts.fmt(v, "money") for v in worst["going_rate"]],
+            "Above the going rate": [charts.exact(v, "money", "M")
+                                     for v in worst["above_amount"]],
+        })
+    else:
+        charts.headline("Nothing was paid above the going rate", method)
+
+    charts.missing_data(
+        f"{charts.exact(tiles['unpriced_mmbtu'], 'count', 'B')} MMBtu "
+        f"({charts.fmt(tiles['unpriced_share'], 'percent')}) of energy bought has no cost "
+        "reported and is left out of prices."
+    )
+    if len(above):
+        first_three = above.head(3)
+        charts.change_box(
+            f"start price reviews with {listed(list(first_three['pair']))}: "
+            f"{charts.fmt(first_three['above_amount'].sum(), 'money')} of the "
+            f"{charts.fmt(total_above, 'money')} paid above the going rate."
+        )
+    else:
+        charts.change_box(
+            f"no pair here paid above the going rate, so price reviews should look elsewhere "
+            f"first; this selection's {charts.fmt(tiles['spend'], 'money')} was bought at or below it."
+        )
+
+
+# ---------------------------------------------------------------- page
 
 # The first query also opens the connection: if either fails, say so plainly
 # and draw nothing else. (The placeholder-password message stops the page
 # itself, before any connection is tried.)
 try:
-    about = load_about()
+    load_about()
 except Exception:
     st.error(DATA_UNAVAILABLE)
     st.stop()
 
-st.success(f"Connected to **{about.loc[0, 'display_name']}**: {about.loc[0, 'description']}")
-st.info("Your database is connected. Build the screens spec.md describes and design.md draws.")
+PAGES = dict(zip(SCREENS, [screen_money]))
+choice = st.sidebar.radio("Screen", SCREENS, key="screen")
+PAGES[choice]()
