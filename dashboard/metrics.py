@@ -411,6 +411,101 @@ def tolling_unpriced_share(engine: sqlalchemy.Engine, start_year: int, end_year:
     )
 
 
+# The 10% rule (M4): a plant is compared only when its spot energy that year is
+# at least this share of its contract energy.
+SPOT_SHARE_RULE = 0.10
+
+# One row per plant × fuel × year that bought both on contract (C, NC) and on
+# spot (S), with both sides priced and the 10% rule met. Tolling and unlabelled
+# deliveries are left out. The rule, the prices and the saving all use priced
+# deliveries only.
+_SAME_PLANT_GAPS = f"""
+    WITH sides AS (
+        SELECT plant_id, fuel_group_code AS fuel,
+               EXTRACT(YEAR FROM report_date)::int AS year,
+               MIN(state) AS state,
+               SUM(total_fuel_cost) FILTER (WHERE contract_type_code <> 'S') AS contract_cost,
+               SUM(total_fuel_cost) FILTER (WHERE contract_type_code = 'S') AS spot_cost,
+               SUM({MMBTU}) FILTER (WHERE contract_type_code <> 'S'
+                    AND total_fuel_cost IS NOT NULL) AS contract_mmbtu,
+               SUM({MMBTU}) FILTER (WHERE contract_type_code = 'S'
+                    AND total_fuel_cost IS NOT NULL) AS spot_mmbtu
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND contract_type_code IN ('C', 'NC', 'S')
+          AND fuel_group_code IS NOT NULL
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+        GROUP BY 1, 2, 3
+    ), compared AS (
+        SELECT sides.*,
+               contract_cost / contract_mmbtu AS contract_price,
+               spot_cost / spot_mmbtu AS spot_price,
+               contract_cost / contract_mmbtu - spot_cost / spot_mmbtu AS gap
+        FROM sides
+        WHERE contract_mmbtu > 0 AND spot_mmbtu > 0
+          AND spot_mmbtu >= :rule * contract_mmbtu
+    ), gaps AS (
+        SELECT compared.*, GREATEST(gap, 0) * contract_mmbtu AS saving
+        FROM compared
+    )
+"""
+
+
+def _gap_params(start_year, end_year, state, fuel) -> dict:
+    return {"a": start_year, "b": end_year, "state": state, "fuel": fuel,
+            "rule": SPOT_SHARE_RULE}
+
+
+def contract_spot_gap(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                      state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M4 and M5: each plant's contract price against its own spot price.
+
+    Every comparison that meets the 10% rule, largest estimated saving first.
+    Columns: plant_id, plant_name, state, fuel, year, contract_price and
+    spot_price ($/MMBtu), gap (contract − spot), contract_mmbtu and spot_mmbtu
+    (priced deliveries), saving ($: gap × contract MMBtu where the gap is above
+    zero, otherwise 0).
+    """
+    return read_sql(
+        engine,
+        _SAME_PLANT_GAPS + """
+        SELECT g.plant_id, p.plant_name, g.state, g.fuel, g.year,
+               g.contract_price::float8 AS contract_price,
+               g.spot_price::float8 AS spot_price,
+               g.gap::float8 AS gap,
+               g.contract_mmbtu::float8 AS contract_mmbtu,
+               g.spot_mmbtu::float8 AS spot_mmbtu,
+               g.saving::float8 AS saving
+        FROM gaps AS g
+        LEFT JOIN plant AS p ON p.plant_id = g.plant_id
+        ORDER BY g.saving DESC, g.gap DESC, g.plant_id, g.fuel, g.year
+        """,
+        _gap_params(start_year, end_year, state, fuel),
+    )
+
+
+def estimated_saving(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                     state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M5 total, as one row.
+
+    Columns: comparisons (plant × fuel × year meeting the 10% rule), costlier
+    (those where contract cost more), plants (distinct plants among the
+    costlier ones), saving ($, 0 when nothing is costlier).
+    """
+    return read_sql(
+        engine,
+        _SAME_PLANT_GAPS + """
+        SELECT COUNT(*)::int AS comparisons,
+               (COUNT(*) FILTER (WHERE gap > 0))::int AS costlier,
+               (COUNT(DISTINCT plant_id) FILTER (WHERE gap > 0))::int AS plants,
+               COALESCE(SUM(saving), 0)::float8 AS saving
+        FROM gaps
+        """,
+        _gap_params(start_year, end_year, state, fuel),
+    )
+
+
 def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
                 state: str | None = None) -> pd.DataFrame:
     """M6: how much contract and spot prices swing from year to year, by fuel.
