@@ -94,16 +94,18 @@ def spend_by_fuel(
 
     Columns: fuel (`fuel_group_code`), spend ($, M1), spend_share (fraction
     of total M1), mmbtu (M2) and energy_share (fraction of total M2).
-    Deliveries with no fuel group are left out (they have no cost).
+    Deliveries with no fuel group form their own "unclassified" row, so the
+    fuel amounts add up to the spend tile (one of them, KS 2022-09-01, has
+    a cost of $1.06M).
     """
     sql = f"""
         WITH by_fuel AS (
-            SELECT fuel_group_code AS fuel,
+            SELECT COALESCE(fuel_group_code, 'unclassified') AS fuel,
                    SUM(total_fuel_cost) AS spend,
                    SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
-            WHERE fuel_group_code IS NOT NULL AND {FILTERS}
-            GROUP BY fuel_group_code
+            WHERE {FILTERS}
+            GROUP BY 1
         )
         SELECT fuel,
                spend,

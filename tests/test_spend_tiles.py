@@ -73,7 +73,12 @@ def test_ac2_spend_by_fuel_2024_amounts_and_shares(engine):
         assert round(float(row["energy_share"]) * 100, 1) == energy_pct, fuel
 
 
-@pytest.mark.parametrize("year, state, fuel", [(2024, None, None), (2024, "TX", None), (2016, "FL", None), (2024, "TX", "coal")])
+# The 2022, 2022/KS and all-years cases include the one delivery with no fuel
+# group that has a cost (KS, 2022-09-01); added on review of PR #46.
+@pytest.mark.parametrize("year, state, fuel", [
+    (2024, None, None), (2024, "TX", None), (2016, "FL", None), (2024, "TX", "coal"),
+    (2022, None, None), (2022, "KS", None), (None, None, None),
+])
 def test_ac3_fuel_amounts_add_up_to_spend_tile(engine, year, state, fuel):
     tile = float(spend_tiles(engine, year=year, state=state, fuel=fuel).iloc[0]["spend"])
     by_fuel = spend_by_fuel(engine, year=year, state=state, fuel=fuel)
