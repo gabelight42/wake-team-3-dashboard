@@ -850,9 +850,8 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
             FROM y
         )
         SELECT year, gas_share, coal_share
-        FROM r
-        WHERE ahead_since AND year > first_year  -- ahead from the start is no crossover
-        ORDER BY year LIMIT 1
+        FROM (SELECT * FROM r WHERE ahead_since ORDER BY year LIMIT 1) AS since
+        WHERE year > first_year  -- ahead from the start is no crossover
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
@@ -1485,3 +1484,31 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
         amount=sales["left_out"], screens=[5],
     ))
     return pd.DataFrame(rows)
+
+
+# --- Screen 2: missing data by year (Issue #31, G4) -------------------------
+
+
+def unpriced_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                     end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """G4 by year: energy bought with no cost reported, for each trend year.
+
+    Columns: year, mmbtu (M2, all deliveries), unpriced_mmbtu (MMBtu with no
+    cost reported), unpriced_share (unpriced_mmbtu / mmbtu, a fraction). One
+    row per year, ordered by year. Trend years run 2015-2024 only. `state`
+    limits it to one state.
+    """
+    return read_sql(
+        engine,
+        f"""
+        SELECT {_YEAR} AS year, SUM({MMBTU})::float8 AS mmbtu,
+               COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)::float8
+                 AS unpriced_mmbtu,
+               (COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)
+                 / NULLIF(SUM({MMBTU}), 0))::float8 AS unpriced_share
+        FROM fuel_receipt
+        WHERE {_TREND_YEARS_AND_STATE}
+        GROUP BY 1 ORDER BY 1
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )

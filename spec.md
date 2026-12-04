@@ -159,7 +159,7 @@ Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu
 | # | Screen | Questions | Filters | Notes |
 |---|---|---|---|---|
 | 1 | Where the money goes | 1, 2, 3 | year, state, fuel | Top tiles show spend, energy and price per MMBtu (M1–M3). |
-| 2 | Gas vs. coal, and prices | 4, 5, 6 | year range (2015–2024), state, fuel | Trends need a range, so the single-year filter is a start and end year. |
+| 2 | Gas vs. coal, and prices | 4, 5, 6 | year range (2015–2024), state | Trends need a range, so the single-year filter is a start and end year. Compares all fuels side by side, so no fuel filter. |
 | 3 | Suppliers | 7, 8, 9 | year, state, fuel | The Unattributed line is always shown separately. |
 | 4 | Contract vs. spot | 10, 11, 12 | year, state, fuel | Opens on 2024. The 10% rule is stated on screen. |
 | 5 | Fuel cost vs. customer prices | 13, 14, 15 | year range (2015–2024), state, customer class | All fuels blended, so no fuel filter. States "association only." |
@@ -167,7 +167,7 @@ Not used: `fuel_type_code_pudl` (we use `fuel_group_code`), `fuel_cost_per_mmbtu
 
 Every screen ends with a "What we'd change & why" box tied to the numbers shown (G5), carries a line stating how much spend or energy is affected by missing data (G4), and labels 2025 "Partial: Jan–Nov, preliminary" wherever it appears. Screen order and layout are decided in the design step.
 
-Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a year range instead of a single year; screen 5 adds a customer-class filter and has no fuel filter; screen 6 shows the dashboard total, a note on comparing it with Finance's figure, and the bridge lines, all recomputed under any filter. Screens 1, 3, 4 and 6 also carry a "Same months, same plants" switch (M20), turned on by default whenever 2025 is selected, with the plant count and an expandable list of the plants included and left out. Reason: 2025 is missing plants as well as December (707 plants have reported so far against 953 in 2024 for January–November), so a raw comparison with 2024 misleads.
+Exceptions to G6 (accepted by the Spec Lead in step 4): screens 2 and 5 use a year range instead of a single year; screen 2 has no fuel filter (approved by Scott Robinson, Spec Lead, 2026-12-04, Issue #31); screen 5 adds a customer-class filter and has no fuel filter; screen 6 shows the dashboard total, a note on comparing it with Finance's figure, and the bridge lines, all recomputed under any filter. Screens 1, 3, 4 and 6 also carry a "Same months, same plants" switch (M20), turned on by default whenever 2025 is selected, with the plant count and an expandable list of the plants included and left out. Reason: 2025 is missing plants as well as December (707 plants have reported so far against 953 in 2024 for January–November), so a raw comparison with 2024 misleads.
 
 - **G5 — Says what to change.** Every page ends with a "What we'd change & why" statement tied to the numbers shown.
 - **G6 — Filters.** Viewers can filter by year, state, and fuel type. Filters apply to every figure on the page.
