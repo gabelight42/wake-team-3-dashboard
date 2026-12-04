@@ -40,6 +40,28 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
 # Energy in one delivery (MMBtu): physical units × heat content per unit.
 MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
 
+# Supplier: `supplier_name` lowercased with spacing and punctuation removed,
+# so "J.P. Morgan" and "jp morgan" count as one supplier (M7, M8).
+SUPPLIER_KEY = "REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g')"
+
+# Abbreviations that title case would spell wrongly ("Gunvor Usa Llc").
+NAME_ABBREVIATIONS = ("LLC", "LP", "LLP", "INC", "USA", "BP")
+
+
+def _display_name(column: str) -> str:
+    """SQL for a supplier name in title case, abbreviations in capitals."""
+    sql = f"INITCAP({column})"
+    for abbr in NAME_ABBREVIATIONS:
+        sql = f"REGEXP_REPLACE({sql}, '\\m{abbr.title()}\\M', '{abbr}', 'g')"
+    return sql
+
+
+# Unattributed spot gas: one catch-all name, never ranked as a supplier.
+UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
+NAMED_SUPPLIER = f"""
+    supplier_name IS NOT NULL AND LOWER(supplier_name) <> '{UNATTRIBUTED_NAME}'
+"""
+
 # The year / state / fuel filters; a filter left as None matches every row.
 FILTERS = """
     (CAST(:year AS integer) IS NULL OR EXTRACT(YEAR FROM report_date) = :year)
@@ -311,16 +333,15 @@ def supplier_concentration(engine: sqlalchemy.Engine, start_year: int, end_year:
     """
     return read_sql(
         engine,
-        """
+        f"""
         WITH named AS (
             SELECT EXTRACT(YEAR FROM report_date)::int AS year,
                    fuel_group_code AS fuel,
-                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS supplier,
-                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+                   {SUPPLIER_KEY} AS supplier,
+                   SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
             WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
-              AND fuel_group_code IS NOT NULL AND supplier_name IS NOT NULL
-              AND LOWER(supplier_name) <> 'various (natural gas spot purchases only)'
+              AND fuel_group_code IS NOT NULL AND {NAMED_SUPPLIER}
               AND (CAST(:state AS text) IS NULL OR state = :state)
             GROUP BY 1, 2, 3
         )
@@ -432,6 +453,98 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
         FROM c GROUP BY fuel, kind ORDER BY fuel, kind
         """,
         {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def customer_price(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                   customer_class: str | None = None,
+                   national: bool = False) -> pd.DataFrame:
+    """M10: average customer electricity price ($/MWh), by state and year.
+
+    Sum of `sales_revenue` / sum of `sales_mwh` in `retail_sales`, bundled
+    service only, over rows where both are above zero. `customer_class`
+    (residential, commercial, industrial) limits it to one class; None means
+    all classes combined. `national` gives one row per year for all states
+    together instead of one row per state and year.
+    Columns: state (left out when national), year, revenue, mwh, price.
+    """
+    keys = "year" if national else "state, year"
+    return read_sql(
+        engine,
+        f"""
+        WITH s AS ({_SALES})
+        SELECT {keys}, SUM(revenue)::float8 AS revenue, SUM(mwh)::float8 AS mwh,
+               (SUM(revenue) / SUM(mwh))::float8 AS price
+        FROM s GROUP BY {keys} ORDER BY {keys}
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
+    )
+
+
+_SALES = """
+    SELECT state, report_year::int AS year,
+           sales_revenue AS revenue, sales_mwh AS mwh
+    FROM retail_sales
+    WHERE service_type = 'bundled'
+      AND sales_revenue > 0 AND sales_mwh > 0
+      AND report_year BETWEEN :a AND :b
+      AND (CAST(:cls AS text) IS NULL OR customer_class = :cls)
+"""
+
+_FUEL = """
+    SELECT state, EXTRACT(YEAR FROM report_date)::int AS year,
+           total_fuel_cost AS cost,
+           fuel_received_units * fuel_mmbtu_per_unit AS mmbtu
+    FROM fuel_receipt
+    WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+      AND total_fuel_cost IS NOT NULL
+      AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+"""
+
+
+def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                   customer_class: str | None = None,
+                   national: bool = False) -> pd.DataFrame:
+    """M15: fuel cost and customer price as an index (start year = 100).
+
+    For each state and year: fuel cost is M3 over all fuels (priced cost /
+    priced MMBtu) and customer price is M10; each is divided by its own
+    start-year value and multiplied by 100. Only states with both measures
+    in every year from start_year to end_year are included.
+    `customer_class` applies to customer price only. `national` gives one
+    row per year for all states together.
+    Columns: state (left out when national), year, fuel_cost ($/MMBtu),
+    customer_price ($/MWh), fuel_index, price_index.
+    """
+    keys = "year" if national else "state, year"
+    part = "" if national else "PARTITION BY state"
+    on = "USING (year)" if national else "USING (state, year)"
+    complete = "" if national else "WHERE n_years = :b - :a + 1"
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS (
+            SELECT {keys}, SUM(cost) / NULLIF(SUM(mmbtu), 0) AS fuel_cost
+            FROM ({_FUEL}) x GROUP BY {keys}
+        ), p AS (
+            SELECT {keys}, SUM(revenue) / SUM(mwh) AS customer_price
+            FROM ({_SALES}) y GROUP BY {keys}
+        ), j AS (
+            SELECT {keys}, fuel_cost, customer_price,
+                   COUNT(*) OVER ({part}) AS n_years,
+                   FIRST_VALUE(fuel_cost) OVER ({part} ORDER BY year) AS fuel_base,
+                   FIRST_VALUE(customer_price) OVER ({part} ORDER BY year) AS price_base
+            FROM f JOIN p {on}
+            WHERE fuel_cost IS NOT NULL AND customer_price IS NOT NULL
+        )
+        SELECT {keys}, fuel_cost::float8 AS fuel_cost,
+               customer_price::float8 AS customer_price,
+               (fuel_cost / NULLIF(fuel_base, 0) * 100)::float8 AS fuel_index,
+               (customer_price / NULLIF(price_base, 0) * 100)::float8 AS price_index
+        FROM j {complete}
+        ORDER BY {keys}
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
     )
 
 
@@ -564,3 +677,376 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+# --- Screen 3: Suppliers, share and top-5 share (Issue #19, M7) -------------
+# "Various (natural gas spot purchases only)" is Unattributed: it is left out
+# of every ranking and denominator and reported on its own line (AC-24).
+
+
+def supplier_share(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7: each named supplier's share of named energy, largest first.
+
+    Suppliers are matched ignoring case, spacing and punctuation (as in M8);
+    `supplier` is the most-delivered spelling in title case, e.g. "Peabody
+    Coal Sales". Unattributed is left out. Columns: rank (1 = largest),
+    supplier, mmbtu (M2 basis) and share (fraction of named MMBtu). The top-5
+    headline is the sum of the first five shares.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER}
+            GROUP BY 1, 2
+        ),
+        by_supplier AS (
+            -- One row per supplier: total energy, shown under its most-delivered spelling.
+            SELECT key,
+                   SUM(mmbtu) AS mmbtu,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY key
+        )
+        SELECT ROW_NUMBER() OVER (ORDER BY mmbtu DESC, key)::int AS rank,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS mmbtu,
+               (mmbtu / NULLIF(SUM(mmbtu) OVER (), 0))::float8 AS share
+        FROM by_supplier
+        ORDER BY rank
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def unattributed_energy(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7's separate line: Unattributed energy against all energy, one row.
+
+    Columns: label ("Unattributed spot gas"), unattributed_mmbtu,
+    named_mmbtu (the ranking's denominator), total_mmbtu (all deliveries)
+    and unattributed_share (unattributed_mmbtu ÷ total_mmbtu, a fraction).
+    """
+    sql = f"""
+        WITH totals AS (
+            -- COALESCE: with no spot gas in the filter (e.g. coal) this is 0, not blank.
+            SELECT COALESCE(SUM(CASE WHEN LOWER(supplier_name) = '{UNATTRIBUTED_NAME}'
+                                     THEN {MMBTU} END), 0) AS unattributed_mmbtu,
+                   COALESCE(SUM(CASE WHEN {NAMED_SUPPLIER} THEN {MMBTU} END), 0) AS named_mmbtu,
+                   COALESCE(SUM({MMBTU}), 0) AS total_mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+        )
+        SELECT 'Unattributed spot gas' AS label,
+               unattributed_mmbtu::float8 AS unattributed_mmbtu,
+               named_mmbtu::float8 AS named_mmbtu,
+               total_mmbtu::float8 AS total_mmbtu,
+               (unattributed_mmbtu / NULLIF(total_mmbtu, 0))::float8 AS unattributed_share
+        FROM totals
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def top5_share_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+) -> pd.DataFrame:
+    """M7 by fuel: the five largest named suppliers' share of each fuel.
+
+    Columns: fuel (`fuel_group_code`), top5_share (fraction of that fuel's
+    named MMBtu; 1.0 when a fuel has five suppliers or fewer) and
+    n_suppliers (named suppliers of that fuel). Unattributed is left out.
+    """
+    sql = f"""
+        WITH by_supplier AS (
+            SELECT fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2
+        ),
+        ranked AS (
+            SELECT fuel, mmbtu,
+                   ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC, key) AS rank
+            FROM by_supplier
+        )
+        SELECT fuel,
+               (SUM(mmbtu) FILTER (WHERE rank <= 5) / NULLIF(SUM(mmbtu), 0))::float8 AS top5_share,
+               COUNT(*)::int AS n_suppliers
+        FROM ranked
+        GROUP BY fuel
+        ORDER BY fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, None))
+
+
+def supply_at_risk(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: each fuel's largest named supplier and what it delivered.
+
+    The "bad year" test: the energy and spend exposed if that one supplier
+    stopped delivering. Suppliers are matched as in M7 and ranked by named
+    MMBtu within each fuel; Unattributed is left out. Columns: fuel
+    (`fuel_group_code`), supplier (display name as in M7), mmbtu (M2 basis)
+    and spend (M1: priced deliveries only). One row per fuel. This shows
+    exposure only: the data shows who delivered, not who else could have.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu,
+                   COALESCE(SUM(total_fuel_cost), 0) AS spend
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2, 3
+        ),
+        by_supplier AS (
+            -- One row per fuel × supplier, shown under its most-delivered spelling.
+            SELECT fuel, key,
+                   SUM(mmbtu) AS mmbtu,
+                   SUM(spend) AS spend,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY fuel, key
+        ),
+        ranked AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank
+            FROM by_supplier
+        )
+        SELECT fuel,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS mmbtu,
+               spend::float8 AS spend
+        FROM ranked
+        WHERE rank = 1
+        ORDER BY fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def single_supplier_plants(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: for each plant and fuel, how much rests on its largest named supplier.
+
+    One row per plant × fuel with named energy above zero. Columns: plant_id,
+    fuel, supplier (that plant's largest named supplier, display name as in
+    M7), supplier_mmbtu, named_mmbtu (the plant's named energy for the fuel),
+    share (supplier_mmbtu ÷ named_mmbtu) and over_half (share above 0.5).
+    Unattributed energy is left out of both sides of the share.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT plant_id,
+                   fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2, 3, 4
+        ),
+        by_supplier AS (
+            -- One row per plant × fuel × supplier, shown under its most-delivered spelling.
+            SELECT plant_id, fuel, key,
+                   SUM(mmbtu) AS mmbtu,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY plant_id, fuel, key
+        ),
+        ranked AS (
+            SELECT *,
+                   ROW_NUMBER() OVER (PARTITION BY plant_id, fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank,
+                   SUM(mmbtu) OVER (PARTITION BY plant_id, fuel) AS named_mmbtu
+            FROM by_supplier
+        )
+        SELECT plant_id,
+               fuel,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS supplier_mmbtu,
+               named_mmbtu::float8 AS named_mmbtu,
+               (mmbtu / named_mmbtu)::float8 AS share,
+               (mmbtu / named_mmbtu > 0.5) AS over_half
+        FROM ranked
+        WHERE rank = 1 AND named_mmbtu > 0
+        ORDER BY fuel, plant_id
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+# --- Same months, same plants (M20) -----------------------------------------
+
+
+# Shared by the three M20 functions. `deliveries` keeps January–November of
+# the two years (2025 has no December yet); `by_plant` then has one row per
+# plant, with each year's figures side by side.
+_SAME_MONTHS_PLANTS = f"""
+    WITH deliveries AS (
+        SELECT plant_id, state, total_fuel_cost,
+               {MMBTU} AS mmbtu,
+               CASE WHEN total_fuel_cost IS NOT NULL THEN {MMBTU} END AS priced_mmbtu,
+               EXTRACT(YEAR FROM report_date) = :base_year AS is_base,
+               EXTRACT(YEAR FROM report_date) = :year AS is_year
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) IN (:base_year, :year)
+          AND EXTRACT(MONTH FROM report_date) <= 11
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+    ),
+    by_plant AS (
+        SELECT plant_id,
+               MIN(state) AS state,
+               BOOL_OR(is_base) AS in_base,
+               BOOL_OR(is_year) AS in_year,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_base), 0) AS base_spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_base), 0) AS base_mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_base), 0) AS base_priced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_base AND total_fuel_cost IS NULL), 0) AS base_unpriced_mmbtu,
+               COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_year), 0) AS spend,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_year), 0) AS mmbtu,
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_year), 0) AS priced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_year AND total_fuel_cost IS NULL), 0) AS unpriced_mmbtu
+        FROM deliveries
+        GROUP BY plant_id
+    )
+"""
+
+
+def _same_months_params(year, base_year, state, fuel) -> dict:
+    return {"year": year, "base_year": base_year, "state": state, "fuel": fuel}
+
+
+def same_months_tiles(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+    same_plants: bool = True,
+) -> pd.DataFrame:
+    """M20 tiles: M1–M3 for January–November of `base_year` and `year`, as one row.
+
+    With `same_plants`, only plants with a delivery in January–November of
+    both years (within the state / fuel selection) count; without it, every
+    plant counts.
+
+    Columns: base_plants, plants (plants counted in each year), base_spend,
+    spend ($, M1), spend_change, base_mmbtu, mmbtu (M2), mmbtu_change,
+    base_cost_per_mmbtu, cost_per_mmbtu (M3), cost_change (changes are
+    fractions of the base-year figure), base_unpriced_mmbtu,
+    base_unpriced_share, unpriced_mmbtu, unpriced_share (energy with no cost
+    reported, and its fraction of M2; G4) and note ("plants differ between
+    years" when `same_plants` is off, otherwise "").
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS},
+        totals AS (
+            SELECT COUNT(*) FILTER (WHERE in_base)::int AS base_plants,
+                   COUNT(*) FILTER (WHERE in_year)::int AS plants,
+                   SUM(base_spend) AS base_spend, SUM(spend) AS spend,
+                   SUM(base_mmbtu) AS base_mmbtu, SUM(mmbtu) AS mmbtu,
+                   SUM(base_spend) / NULLIF(SUM(base_priced_mmbtu), 0) AS base_cost_per_mmbtu,
+                   SUM(spend) / NULLIF(SUM(priced_mmbtu), 0) AS cost_per_mmbtu,
+                   SUM(base_unpriced_mmbtu) AS base_unpriced_mmbtu,
+                   SUM(unpriced_mmbtu) AS unpriced_mmbtu
+            FROM by_plant
+            WHERE NOT :same_plants OR (in_base AND in_year)
+        )
+        SELECT base_plants, plants,
+               base_spend, spend, spend / NULLIF(base_spend, 0) - 1 AS spend_change,
+               base_mmbtu, mmbtu, mmbtu / NULLIF(base_mmbtu, 0) - 1 AS mmbtu_change,
+               base_cost_per_mmbtu, cost_per_mmbtu,
+               cost_per_mmbtu / NULLIF(base_cost_per_mmbtu, 0) - 1 AS cost_change,
+               base_unpriced_mmbtu, base_unpriced_mmbtu / NULLIF(base_mmbtu, 0) AS base_unpriced_share,
+               unpriced_mmbtu, unpriced_mmbtu / NULLIF(mmbtu, 0) AS unpriced_share,
+               CASE WHEN :same_plants THEN '' ELSE 'plants differ between years' END AS note
+        FROM totals
+    """
+    params = _same_months_params(year, base_year, state, fuel)
+    return read_sql(engine, sql, {**params, "same_plants": same_plants})
+
+
+def same_months_plants(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 plant list: one row per plant with a January–November delivery in either year.
+
+    Columns: plant_id, plant_name, state, status ("included" = both years,
+    "not_yet_reported" = `base_year` only, "new" = `year` only), base_spend,
+    base_mmbtu, base_unpriced_mmbtu, base_cost_per_mmbtu, spend, mmbtu,
+    unpriced_mmbtu and cost_per_mmbtu (that plant's January–November M1, M2,
+    energy with no cost reported, and M3). In a year a plant did not report,
+    spend and mmbtu are 0. Where it bought energy but reported no cost, spend
+    and cost per MMBtu are empty.
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS}
+        SELECT b.plant_id, p.plant_name, b.state,
+               CASE WHEN in_base AND in_year THEN 'included'
+                    WHEN in_base THEN 'not_yet_reported'
+                    ELSE 'new' END AS status,
+               -- Energy bought with no cost at all: spend is blank, not $0.
+               CASE WHEN base_mmbtu > 0 AND base_priced_mmbtu = 0 THEN NULL
+                    ELSE base_spend END AS base_spend,
+               base_mmbtu, base_unpriced_mmbtu,
+               base_spend / NULLIF(base_priced_mmbtu, 0) AS base_cost_per_mmbtu,
+               CASE WHEN mmbtu > 0 AND priced_mmbtu = 0 THEN NULL
+                    ELSE spend END AS spend,
+               mmbtu, unpriced_mmbtu,
+               spend / NULLIF(priced_mmbtu, 0) AS cost_per_mmbtu
+        FROM by_plant AS b
+        LEFT JOIN plant AS p ON p.plant_id = b.plant_id
+        ORDER BY b.base_spend DESC, b.spend DESC, b.plant_id
+    """
+    return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
+
+
+def same_months_left_out(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 summary of the plants left out of the comparison, as one row.
+
+    Columns: left_out_plants (reported in January–November of `base_year`,
+    not of `year`), left_out_energy_share (their fraction of all
+    `base_year` January–November M2), left_out_spend (their `base_year`
+    January–November M1) and new_plants (reported only in `year`).
+    """
+    sql = f"""
+        {_SAME_MONTHS_PLANTS}
+        SELECT COUNT(*) FILTER (WHERE NOT in_year)::int AS left_out_plants,
+               COALESCE(SUM(base_mmbtu) FILTER (WHERE NOT in_year), 0)
+                   / NULLIF(SUM(base_mmbtu), 0) AS left_out_energy_share,
+               COALESCE(SUM(base_spend) FILTER (WHERE NOT in_year), 0) AS left_out_spend,
+               COUNT(*) FILTER (WHERE NOT in_base)::int AS new_plants
+        FROM by_plant
+    """
+    return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
