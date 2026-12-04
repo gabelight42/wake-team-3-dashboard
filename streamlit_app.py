@@ -21,6 +21,7 @@ DATA_UNAVAILABLE = "We can't reach the data right now. Try again in a minute."
 SCREENS = ["1 Where the money goes", "2 Gas vs. coal, and prices", "3 Suppliers"]
 
 FIRST_YEAR = 2015
+LAST_FULL_YEAR = 2024  # 2025 is partial (Jan–Nov, preliminary)
 PARTIAL_2025 = "2025 (Partial: Jan–Nov, preliminary)"
 YEARS = [str(y) for y in range(FIRST_YEAR, 2025)] + [PARTIAL_2025]
 # Trend screens run on full years only: 2025 is neither offered nor drawn.
@@ -694,6 +695,11 @@ def concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel) -
     # Petroleum coke's score would flatten the other lines: with all fuels
     # selected it stays in the table only (design.md Q8).
     lines = trend if fuel else trend[trend["fuel"] != "petroleum_coke"]
+    # Trends run 2015–2024 (spec.md): partial 2025 stays in the table only.
+    lines = lines[lines["year"] <= LAST_FULL_YEAR]
+    if year > LAST_FULL_YEAR:
+        st.caption(f"{year} is partial (Jan–Nov, preliminary): its scores are in the table, "
+                   f"not the chart, which runs {FIRST_YEAR}–{LAST_FULL_YEAR}.")
     if len(lines):
         lines = lines.assign(name=lines["fuel"].map(FUEL_NAME))
         rise = (now["hhi"] - base["hhi"]).reindex(lines["fuel"].unique()).dropna()
@@ -715,7 +721,8 @@ def concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel) -
     if since:
         rows[f"Score {FIRST_YEAR}"] = [
             f"{base.at[f, 'hhi']:,.0f}" if f in base.index else "–" for f in now.index]
-    rows[f"Score {year}"] = [f"{now.at[f, 'hhi']:,.0f}" for f in now.index]
+    partial = " (partial)" if year > LAST_FULL_YEAR else ""
+    rows[f"Score {year}{partial}"] = [f"{now.at[f, 'hhi']:,.0f}" for f in now.index]
     rows["Named suppliers"] = [
         f"{int(base.at[f, 'n_suppliers'])} → {named[f]}"
         if since and f in base.index else f"{named[f]}"
@@ -726,6 +733,15 @@ def concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel) -
     if few:
         st.caption(f"The top-5 share is 100% where a fuel has five suppliers or fewer: "
                    f"{listed(few)}.")
+
+
+def concentration_tile(rose: list, compared: list, since: bool) -> str:
+    """The tile's value: "4 of 4 fuels", or "Up"/"Not up" when one fuel is selected."""
+    if not since:
+        return "Base year"
+    if len(compared) == 1:
+        return "Up" if rose else "Not up"
+    return f"{len(rose)} of {len(compared)} fuels"
 
 
 def screen_suppliers() -> None:
@@ -758,9 +774,15 @@ def screen_suppliers() -> None:
 
     reliance = (f"{over:,} of {total_pairs:,} plant-and-fuel pairs get more than half "
                 "from one supplier")
-    if since:
+    partial = " (2025: Partial: Jan–Nov, preliminary)" if year > LAST_FULL_YEAR else ""
+    if since and len(compared) == 1:
+        # One fuel selected: say it plainly, not "rose for 1 of 1 fuels".
+        verb = "rose" if rose else "did not rise"
+        charts.takeaway(f"{FUEL_NAME[compared[0]]} concentration {verb} since {FIRST_YEAR}"
+                        f"{partial}, and {reliance}.")
+    elif since:
         charts.takeaway(f"Concentration rose for {len(rose)} of {len(compared)} fuels since "
-                        f"{FIRST_YEAR}, and {reliance}.")
+                        f"{FIRST_YEAR}{partial}, and {reliance}.")
     else:
         charts.takeaway(f"The top {top_n} named suppliers hold "
                         f"{charts.exact(top5, 'percent', '')}, and {reliance}.")
@@ -770,24 +792,30 @@ def screen_suppliers() -> None:
     top5_delta = unattributed_delta = single_delta = None
     if FIRST_YEAR < year < 2025:
         versus = f"vs {year - 1}"
-        prior_top5 = load_supplier_share(year - 1, state, fuel)["share"].head(5).sum()
-        change = top5 - prior_top5
-        top5_delta = with_sign(change, f"{abs(change):.2%} {versus}")
+        # No named deliveries last year: show no comparison, not a change from zero.
+        prior_share = load_supplier_share(year - 1, state, fuel)
+        if not prior_share.empty:
+            change = top5 - prior_share["share"].head(5).sum()
+            top5_delta = with_sign(change, f"{abs(change):.2%} {versus}")
         prior_u = load_unattributed(year - 1, state, fuel).iloc[0]["unattributed_share"]
         if pd.notna(prior_u) and pd.notna(unattributed["unattributed_share"]):
             unattributed_delta = unattributed["unattributed_share"] - prior_u
-        prior_over = int(load_single_supplier(year - 1, state, fuel)["over_half"].sum())
-        single_delta = with_sign(over - prior_over, f"{abs(over - prior_over):,} {versus}")
+        prior_single = load_single_supplier(year - 1, state, fuel)
+        if not prior_single.empty:
+            change = over - int(prior_single["over_half"].sum())
+            single_delta = with_sign(change, f"{abs(change):,} {versus}")
     charts.kpi_row([
         {"label": f"Top-{top_n} supplier share", "kind": "text",
          "value": charts.exact(top5, "percent", ""), "delta": top5_delta},
         {"label": "Unattributed energy", "kind": "percent",
          "value": unattributed["unattributed_share"] or 0,
          "delta": unattributed_delta, "versus": f"vs {year - 1}"},
-        {"label": "Plants relying on one supplier", "kind": "text",
+        # A plant burning two fuels counts once per fuel: the tile counts pairs.
+        {"label": "Plant-and-fuel pairs on one supplier", "kind": "text",
          "value": f"{over:,} of {total_pairs:,}", "delta": single_delta},
         {"label": f"Concentration up since {FIRST_YEAR}", "kind": "text",
-         "value": f"{len(rose)} of {len(compared)} fuels" if since else "Base year"},
+         "value": concentration_tile(rose, compared, since),
+         "delta": "Partial: Jan–Nov, preliminary" if partial else None},
     ])
 
     # Q7: who the top suppliers are. Unattributed has no supplier, so it is
@@ -816,7 +844,6 @@ def screen_suppliers() -> None:
     # Q8: how concentrated each fuel is, and whether it is rising.
     if len(now):
         concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel)
-
 
     # Q9: what is exposed if each fuel's largest supplier had a bad year.
     risk = risk.assign(name=risk["fuel"].map(FUEL_NAME))
@@ -850,9 +877,10 @@ def screen_suppliers() -> None:
         "supplier, so it is left out of every ranking and score. Similar supplier names "
         "(a company and its subsidiaries) are not merged."
     )
+    count = f" ({relying(worst['fuel'])} plants)" if worst["fuel"] in single.index else ""
     charts.change_box(
         "bring in a second supplier at plants that rely on one, starting with "
-        f"{worst['name'].lower()} ({relying(worst['fuel'])} plants), where "
+        f"{worst['name'].lower()}{count}, where "
         f"{worst['supplier']} alone delivered {energy(worst['mmbtu'])} MMBtu."
     )
 
