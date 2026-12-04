@@ -263,7 +263,7 @@ def test_ac6_top_five_above_the_going_rate_2024():
 def test_ac7_total_above_going_rate_labelled_where_to_look_first_2024():
     text = page_text(open_screen())
     assert shows_money(text, 5599.8, "M", 1), "total $5,599.8M not shown"
-    assert re.search(r"\b55\b", text), "the 55 combinations are not stated"
+    assert re.search(r"\b55 state-and-fuel pairs\b", text), "the 55 combinations are not stated"
     assert "where to look first, not a guaranteed saving" in text.lower()
 
 
@@ -292,3 +292,18 @@ def test_ac42_screen_ends_with_change_box_citing_a_shown_figure():
     rest = page_text(at, skip_change_box=True)
     cited = re.findall(r"\$\d[\d,]*(?:\.\d+)?[KMB]?|\d+(?:\.\d+)?%", box)
     assert any(c in rest for c in cited), f"the box cites none of the screen's figures: {cited}"
+
+
+def test_selection_with_no_cost_reported_shows_a_note_not_an_error():
+    """Review of PR #56: 2015 + CT + coal has energy bought but no cost at all.
+
+    The screen says so plainly (energy, 100% with no cost, the change box)
+    instead of crashing on the missing spend.
+    """
+    at = open_screen("2015", "CT", "Coal")  # fails if the page raised an error
+    assert not at.error, [e.value for e in at.error]
+    text = page_text(at)
+    assert "no cost reported" in text.lower()
+    assert shows_percent(text, 100.0), "100% of energy with no cost not stated"
+    last = [el for el in _leaves(at.main) if _element_text(el).strip()][-1]
+    assert CHANGE_BOX in _element_text(last), "the screen does not end with the change box"
