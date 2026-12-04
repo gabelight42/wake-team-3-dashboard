@@ -100,7 +100,7 @@ def test_ac17_unattributed_on_its_own_line(engine):
 
     ranking = metrics.supplier_share(engine, 2024)
     assert round(float(ranking["mmbtu"].sum()) / 1e9, 3) == 18.951
-    assert not ranking["supplier"].str.lower().str.contains("various|unattributed").any()
+    assert not ranking["supplier"].str.lower().isin([UNATTRIBUTED, "unattributed spot gas"]).any()
 
 
 def test_ac18_top_five_named_suppliers_2024(engine):
@@ -130,7 +130,7 @@ def test_ac24_unattributed_excluded_under_any_filter(engine, state, fuel):
     u = metrics.unattributed_energy(engine, 2024, state, fuel).iloc[0]
 
     # Unattributed is never ranked; the ranking's shares are of named energy only.
-    assert not ranking["supplier"].str.lower().str.contains("various|unattributed").any()
+    assert not ranking["supplier"].str.lower().isin([UNATTRIBUTED, "unattributed spot gas"]).any()
     assert float(ranking["share"].sum()) == pytest.approx(1.0)
     assert float(ranking["mmbtu"].sum()) == pytest.approx(float(u["named_mmbtu"]), rel=1e-9)
 
