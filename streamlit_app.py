@@ -330,9 +330,70 @@ def energy(mmbtu: float) -> str:
     return charts.exact(mmbtu, "count", "B" if abs(mmbtu) >= 1e9 else "M")
 
 
+def suppliers(n: int) -> str:
+    return f"{n} supplier" + ("" if n == 1 else "s")
+
+
 def signed(change: float, text: str) -> str:
     """A tile comparison written as "+0.42% vs 2023"."""
     return ("+" if change >= 0 else "-") + text
+
+
+def concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel) -> None:
+    """Screen 3, Q8: how concentrated each fuel is, and whether it is rising.
+
+    trend: the score (HHI) by year and fuel; now and base: the selected year's
+    and the first year's rows, indexed by fuel; fewer: fuels whose number of
+    named suppliers fell.
+    """
+    since = year > FIRST_YEAR
+    named = now["n_suppliers"].astype(int)
+    most = now["hhi"].idxmax()
+    n, score = named[most], now.at[most, "hhi"]
+    lead_words = (f"is down to {suppliers(n)}" if most in fewer
+                  else f"is the most concentrated, with {suppliers(n)}")
+    charts.headline(
+        f"{FUEL_NAME[most]} {lead_words} (score {score:,.0f})",
+        "Concentration score (HHI): the sum of each named supplier's squared share of "
+        "that fuel's named energy, from 0 to 10,000; higher means fewer, larger "
+        f"suppliers. Unattributed is excluded. {FIRST_YEAR}–{year}, "
+        f"{state or 'all states'}.",
+    )
+    # Petroleum coke's score would flatten the other lines: with all fuels
+    # selected it stays in the table only (design.md Q8).
+    lines = trend if fuel else trend[trend["fuel"] != "petroleum_coke"]
+    if len(lines):
+        lines = lines.assign(name=lines["fuel"].map(FUEL_NAME))
+        rise = (now["hhi"] - base["hhi"]).reindex(lines["fuel"].unique()).dropna()
+        focus = FUEL_NAME[rise.idxmax()] if len(rise) else None
+        charts.show(charts.trend_line(lines, "year", "hhi", kind="count",
+                                      series="name", highlight=focus))
+        if not fuel and "petroleum_coke" in now.index:
+            st.caption(f"Petroleum coke (score {now.at['petroleum_coke', 'hhi']:,.0f}) "
+                       "is in the table, not the chart: its score would flatten the "
+                       "other lines.")
+    if fewer:
+        changes = [f"{FUEL_NAME[f].lower()} ({int(base.at[f, 'n_suppliers'])} → "
+                   f"{named[f]})" for f in fewer]
+        st.caption(f"Named suppliers fell between {FIRST_YEAR} and {year} for "
+                   f"{listed(changes)}.")
+    top5_of = by_fuel.set_index("fuel")["top5_share"]
+    rows = {"Fuel": [FUEL_NAME[f] for f in now.index],
+            "Top-5 share": [charts.fmt(top5_of.get(f, 0), "percent") for f in now.index]}
+    if since:
+        rows[f"Score {FIRST_YEAR}"] = [
+            f"{base.at[f, 'hhi']:,.0f}" if f in base.index else "–" for f in now.index]
+    rows[f"Score {year}"] = [f"{now.at[f, 'hhi']:,.0f}" for f in now.index]
+    rows["Named suppliers"] = [
+        f"{int(base.at[f, 'n_suppliers'])} → {named[f]}"
+        if since and f in base.index else f"{named[f]}"
+        for f in now.index]
+    table(rows)
+    few = [f"{FUEL_NAME[f].lower()} has only {suppliers(named[f])}"
+           for f in now.index if named[f] <= 5]
+    if few:
+        st.caption(f"The top-5 share is 100% where a fuel has five suppliers or fewer: "
+                   f"{listed(few)}.")
 
 
 def screen_suppliers() -> None:
@@ -422,54 +483,8 @@ def screen_suppliers() -> None:
 
     # Q8: how concentrated each fuel is, and whether it is rising.
     if len(now):
-        most = now["hhi"].idxmax()
-        n, score = int(now.at[most, "n_suppliers"]), now.at[most, "hhi"]
-        suppliers = f"{n} supplier" + ("" if n == 1 else "s")
-        lead_words = (f"is down to {suppliers}" if most in fewer
-                      else f"is the most concentrated, with {suppliers}")
-        charts.headline(
-            f"{FUEL_NAME[most]} {lead_words} (score {score:,.0f})",
-            "Concentration score (HHI): the sum of each named supplier's squared share of "
-            "that fuel's named energy, from 0 to 10,000; higher means fewer, larger "
-            f"suppliers. Unattributed is excluded. {FIRST_YEAR}–{year}, "
-            f"{state or 'all states'}.",
-        )
-        # Petroleum coke's score would flatten the other lines: with all fuels
-        # selected it stays in the table only (design.md Q8).
-        lines = trend if fuel else trend[trend["fuel"] != "petroleum_coke"]
-        if len(lines):
-            lines = lines.assign(name=lines["fuel"].map(FUEL_NAME))
-            rise = (now["hhi"] - base["hhi"]).reindex(lines["fuel"].unique()).dropna()
-            focus = FUEL_NAME[rise.idxmax()] if len(rise) else None
-            charts.show(charts.trend_line(lines, "year", "hhi", kind="count",
-                                          series="name", highlight=focus))
-            if not fuel and "petroleum_coke" in now.index:
-                st.caption(f"Petroleum coke (score {now.at['petroleum_coke', 'hhi']:,.0f}) "
-                           "is in the table, not the chart: its score would flatten the "
-                           "other lines.")
-        if fewer:
-            changes = [f"{FUEL_NAME[f].lower()} ({int(base.at[f, 'n_suppliers'])} → "
-                       f"{int(now.at[f, 'n_suppliers'])})" for f in fewer]
-            st.caption(f"Named suppliers fell between {FIRST_YEAR} and {year} for "
-                       f"{listed(changes)}.")
-        top5_of = by_fuel.set_index("fuel")["top5_share"]
-        rows = {"Fuel": [FUEL_NAME[f] for f in now.index],
-                "Top-5 share": [charts.fmt(top5_of.get(f, 0), "percent") for f in now.index]}
-        if since:
-            rows[f"Score {FIRST_YEAR}"] = [
-                f"{base.at[f, 'hhi']:,.0f}" if f in base.index else "–" for f in now.index]
-        rows[f"Score {year}"] = [f"{now.at[f, 'hhi']:,.0f}" for f in now.index]
-        rows["Named suppliers"] = [
-            f"{int(base.at[f, 'n_suppliers'])} → {int(now.at[f, 'n_suppliers'])}"
-            if since and f in base.index else f"{int(now.at[f, 'n_suppliers'])}"
-            for f in now.index]
-        table(rows)
-        few = [f"{FUEL_NAME[f].lower()} has only {int(now.at[f, 'n_suppliers'])} supplier"
-               + ("" if now.at[f, "n_suppliers"] == 1 else "s")
-               for f in now.index if now.at[f, "n_suppliers"] <= 5]
-        if few:
-            st.caption(f"The top-5 share is 100% where a fuel has five suppliers or fewer: "
-                       f"{listed(few)}.")
+        concentration_section(trend, by_fuel, now, base, fewer, year, state, fuel)
+
 
     # Q9: what is exposed if each fuel's largest supplier had a bad year.
     risk = risk.assign(name=risk["fuel"].map(FUEL_NAME))
