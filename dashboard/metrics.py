@@ -1485,3 +1485,18 @@ def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
         amount=sales["left_out"], screens=[5],
     ))
     return pd.DataFrame(rows)
+
+
+# --- Screen 2: missing data by year (Issue #31, G4) -------------------------
+
+
+def unpriced_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                     end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """G4 by year: energy bought with no cost reported, for each trend year.
+
+    Columns: year, mmbtu (M2, all deliveries), unpriced_mmbtu (MMBtu with no
+    cost reported), unpriced_share (unpriced_mmbtu / mmbtu, a fraction). One
+    row per year, ordered by year. Trend years run 2015-2024 only. `state`
+    limits it to one state.
+    """
+    raise NotImplementedError("Issue #31")
