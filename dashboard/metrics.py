@@ -842,21 +842,9 @@ def supply_at_risk(
     return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
-def single_supplier_plants(
-    engine: sqlalchemy.Engine,
-    year: int | None = None,
-    state: str | None = None,
-    fuel: str | None = None,
-) -> pd.DataFrame:
-    """M9: for each plant and fuel, how much rests on its largest named supplier.
-
-    One row per plant × fuel with named energy above zero. Columns: plant_id,
-    fuel, supplier (that plant's largest named supplier, display name as in
-    M7), supplier_mmbtu, named_mmbtu (the plant's named energy for the fuel),
-    share (supplier_mmbtu ÷ named_mmbtu) and over_half (share above 0.5).
-    Unattributed energy is left out of both sides of the share.
-    """
-    sql = f"""
+# Shared by single_supplier_plants and single_supplier_by_fuel: one row per
+# plant × fuel with its largest named supplier's share of named energy.
+_SINGLE_SUPPLIER_PLANTS = f"""
         WITH spellings AS (
             SELECT plant_id,
                    fuel_group_code AS fuel,
@@ -891,6 +879,47 @@ def single_supplier_plants(
         FROM ranked
         WHERE rank = 1 AND named_mmbtu > 0
         ORDER BY fuel, plant_id
+"""
+
+
+def single_supplier_plants(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: for each plant and fuel, how much rests on its largest named supplier.
+
+    One row per plant × fuel with named energy above zero. Columns: plant_id,
+    fuel, supplier (that plant's largest named supplier, display name as in
+    M7), supplier_mmbtu, named_mmbtu (the plant's named energy for the fuel),
+    share (supplier_mmbtu ÷ named_mmbtu) and over_half (share above 0.5).
+    Unattributed energy is left out of both sides of the share.
+    """
+    sql = _SINGLE_SUPPLIER_PLANTS
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def single_supplier_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9 by fuel: plants relying on one named supplier, of all plants.
+
+    single_supplier_plants added up in SQL, so the screen gets one row per
+    fuel. Columns: fuel, over_half (plants where one named supplier delivers
+    more than half of that fuel's named energy) and pairs (plants with named
+    energy for the fuel). Unattributed is left out.
+    """
+    sql = f"""
+        SELECT fuel,
+               COUNT(*) FILTER (WHERE over_half)::int AS over_half,
+               COUNT(*)::int AS pairs
+        FROM ({_SINGLE_SUPPLIER_PLANTS}) AS plants
+        GROUP BY fuel
+        ORDER BY fuel
     """
     return read_sql(engine, sql, _filter_params(year, state, fuel))
 

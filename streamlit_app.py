@@ -95,11 +95,7 @@ def load_supply_at_risk(year, state, fuel):
 
 @st.cache_data(ttl=600)
 def load_single_supplier(year, state, fuel):
-    """Per fuel: plant-and-fuel pairs where one named supplier delivers over half, of all pairs."""
-    plants = metrics.single_supplier_plants(db.get_engine(), year, state, fuel)
-    return (plants.groupby("fuel")
-            .agg(over_half=("over_half", "sum"), pairs=("plant_id", "size"))
-            .reset_index())
+    return metrics.single_supplier_by_fuel(db.get_engine(), year, state, fuel)
 
 
 # ---------------------------------------------------------------- helpers
