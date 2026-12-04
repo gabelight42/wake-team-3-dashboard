@@ -990,6 +990,138 @@ def single_supplier_plants(
     return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
+# --- Total to check and bridge lines (M18, M19, Issue #27) ----------------
+
+PARTIAL_YEAR = 2025
+PARTIAL_LABEL = "Partial: Jan–Nov, preliminary"
+FINANCE_NOTE = (
+    "Compare this total with Finance's figure for the same years and scope "
+    "before the review. Finance's number is not available to this dashboard."
+)
+
+# Every delivery under the state and fuel filters, with the price used to value
+# it if its cost is missing: that fuel's weighted price that year, all states.
+_BRIDGE_ROWS = f"""
+    WITH prices AS (
+        SELECT EXTRACT(YEAR FROM report_date)::int AS year, fuel_group_code,
+               SUM(total_fuel_cost)
+                 / NULLIF(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NOT NULL), 0) AS price
+        FROM fuel_receipt
+        GROUP BY 1, 2
+    ), deliveries AS (
+        SELECT EXTRACT(YEAR FROM r.report_date)::int AS year,
+               r.total_fuel_cost AS cost, r.contract_type_code AS code,
+               r.fuel_group_code AS fuel, LOWER(r.supplier_name) AS supplier,
+               {MMBTU} AS mmbtu,
+               CASE WHEN r.total_fuel_cost IS NULL THEN {MMBTU} * p.price END AS estimate
+        FROM fuel_receipt AS r
+        LEFT JOIN prices AS p
+          ON p.year = EXTRACT(YEAR FROM r.report_date)::int
+         AND p.fuel_group_code = r.fuel_group_code
+        WHERE (CAST(:state AS text) IS NULL OR r.state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR r.fuel_group_code = :fuel)
+    )
+"""
+
+# The selected year, or every full year when no year is chosen.
+_IN_SCOPE = """
+    (year = CAST(:year AS integer)
+     OR (CAST(:year AS integer) IS NULL AND year <> :partial))
+"""
+
+# line, label, condition, amount, counted in the dashboard total.
+_BRIDGE_LINES = (
+    ("unpriced", "No cost reported (value is an estimate)",
+     "cost IS NULL", "estimate", False),
+    ("negative_cost", "Negative cost entries (net)", "cost < 0", "cost", True),
+    ("zero_cost", "Zero cost entries", "cost = 0", "cost", True),
+    ("no_contract_label", "No contract label",
+     "(code IS NULL OR code NOT IN ('C', 'NC', 'S', 'T'))", "cost", True),
+    ("tolling", "Tolling agreements (not in same-plant comparisons)",
+     "code = 'T'", "cost", True),
+    ("unattributed", "Unattributed supplier (spot gas)",
+     f"supplier = '{UNATTRIBUTED_NAME}'", "cost", True),
+    ("unclassified_fuel", "Unclassified fuel", "fuel IS NULL", "cost", True),
+    ("part_year_2025", f"{PARTIAL_YEAR}, January to November ({PARTIAL_LABEL})",
+     "year = :partial", "cost", False),
+)
+
+
+def _bridge_params(year, state, fuel) -> dict:
+    return {**_filter_params(year, state, fuel), "partial": PARTIAL_YEAR}
+
+
+def total_to_check(engine: sqlalchemy.Engine, year: int | None = None,
+                   state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M18: the total to compare with Finance's figure, by year and overall.
+
+    One row per year, then an overall row (year empty). With no year chosen the
+    overall row covers full years only, so 2025 is listed but not added in.
+    Columns: year, partial (True for 2025), spend ($, M1), unpriced_estimate
+    ($, estimated value of deliveries with no cost) and all_in (spend plus
+    that estimate). Show FINANCE_NOTE beside it.
+    """
+    sums = """COALESCE(SUM(cost), 0)::float8 AS spend,
+              COALESCE(SUM(estimate), 0)::float8 AS unpriced_estimate,
+              (COALESCE(SUM(cost), 0) + COALESCE(SUM(estimate), 0))::float8 AS all_in"""
+    out = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"""
+        SELECT year, year = :partial AS partial, {sums}
+        FROM deliveries
+        WHERE CAST(:year AS integer) IS NULL OR year = :year
+        GROUP BY year
+        UNION ALL
+        SELECT NULL, COALESCE(CAST(:year AS integer) = :partial, FALSE), {sums}
+        FROM deliveries
+        WHERE {_IN_SCOPE}
+        ORDER BY 1 NULLS LAST
+        """,
+        _bridge_params(year, state, fuel),
+    )
+    out["year"] = out["year"].astype("Int64")
+    return out
+
+
+def bridge_lines(engine: sqlalchemy.Engine, year: int | None = None,
+                 state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M19: what could explain a difference from Finance's figure, with amounts.
+
+    One row per line, always all of them (zeros when nothing matches). Columns:
+    line, label, deliveries, mmbtu, amount ($; an estimate for "unpriced"),
+    in_total (True when the amount is already inside the M18 total). Lines
+    cover the chosen year, or all full years; "part_year_2025" is always 2025.
+    Lines can overlap, so they are not meant to be added together.
+    """
+    columns = []
+    for key, _, condition, amount, _ in _BRIDGE_LINES:
+        where = condition if key == "part_year_2025" else f"{condition} AND {_IN_SCOPE}"
+        columns += [
+            f"(COUNT(*) FILTER (WHERE {where}))::int AS {key}__deliveries",
+            f"COALESCE(SUM(mmbtu) FILTER (WHERE {where}), 0)::float8 AS {key}__mmbtu",
+            f"COALESCE(SUM({amount}) FILTER (WHERE {where}), 0)::float8 AS {key}__amount",
+        ]
+    wide = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"SELECT {', '.join(columns)} FROM deliveries",
+        _bridge_params(year, state, fuel),
+    ).iloc[0]
+    return pd.DataFrame(
+        [
+            {
+                "line": key,
+                "label": label,
+                "deliveries": int(wide[f"{key}__deliveries"]),
+                "mmbtu": float(wide[f"{key}__mmbtu"]),
+                "amount": float(wide[f"{key}__amount"]),
+                # Choosing 2025 itself makes the 2025 line the total.
+                "in_total": in_total or (key == "part_year_2025" and year == PARTIAL_YEAR),
+            }
+            for key, label, _, _, in_total in _BRIDGE_LINES
+        ]
+    )
+
+
 # --- Same months, same plants (M20) -----------------------------------------
 
 
