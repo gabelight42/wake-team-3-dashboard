@@ -132,7 +132,7 @@ def test_ac18_top_five_named_suppliers_and_top5_headline_2024():
     text = page_text(at)
     for name, pct in TOP_FIVE:
         assert shows_exact_percent(text, pct), f"{name} {pct}% not shown"
-    headlines = " ".join(el.value for el in at.markdown + at.subheader + at.header)
+    headlines = " ".join(el.value for el in [*at.markdown, *at.subheader, *at.header])
     assert shows_exact_percent(headlines.replace("\\$", "$"), "16.05"), (
         "the top-5 headline does not say 16.05%"
     )
