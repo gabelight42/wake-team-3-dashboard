@@ -15,6 +15,26 @@ from dashboard import db
 SECRETS = Path(__file__).resolve().parent.parent / ".streamlit" / "secrets.toml"
 
 
+@pytest.fixture(autouse=True)
+def fresh_streamlit_state():
+    """Each test starts with Streamlit's secrets and caches cleared.
+
+    Streamlit reads secrets.toml once per process and keeps cached results,
+    so a test that runs the app with dummy secrets (test_db_settings.py,
+    test_unreachable.py) would otherwise leak them into every later app test.
+    """
+    import streamlit as st
+
+    def reset():
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        st.secrets._reset()  # re-read secrets.toml from the current folder
+
+    reset()
+    yield
+    reset()
+
+
 @pytest.fixture(scope="session")
 def engine():
     if not SECRETS.is_file():
