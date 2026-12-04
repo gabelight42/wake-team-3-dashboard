@@ -1499,4 +1499,17 @@ def unpriced_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
     row per year, ordered by year. Trend years run 2015-2024 only. `state`
     limits it to one state.
     """
-    raise NotImplementedError("Issue #31")
+    return read_sql(
+        engine,
+        f"""
+        SELECT {_YEAR} AS year, SUM({MMBTU})::float8 AS mmbtu,
+               COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)::float8
+                 AS unpriced_mmbtu,
+               (COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)
+                 / NULLIF(SUM({MMBTU}), 0))::float8 AS unpriced_share
+        FROM fuel_receipt
+        WHERE {_TREND_YEARS_AND_STATE}
+        GROUP BY 1 ORDER BY 1
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
