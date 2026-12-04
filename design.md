@@ -134,7 +134,9 @@ Fuel        [All    v]      | [Contract costlier 31 of 62] [Saving $153.6M] [$2,
                             |
                             | Contract cost more than spot for every fuel; gas by under a cent
                             |   Q10 · ranked bars of contract-minus-spot gap by fuel · table of
-                            |         contract, spot, tolling · tolling and unknown-label notes
+                            |         contract, spot, tolling · years contract was cheaper,
+                            |         2015–2024, one line per fuel and tolling gas, under
+                            |         the table · tolling and unknown-label notes
                             | 31 plants paid more on contract, led by H L Spurlock ($3.11 vs $2.55)
                             |   Q11 · table, top 10 by dollars · the 10% rule stated
                             | $153.6M estimated saving; spot coal swings 3.6 times as much
