@@ -777,6 +777,109 @@ def top5_share_by_fuel(
     return read_sql(engine, sql, _filter_params(year, state, None))
 
 
+def supply_at_risk(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: each fuel's largest named supplier and what it delivered.
+
+    The "bad year" test: the energy and spend exposed if that one supplier
+    stopped delivering. Suppliers are matched as in M7 and ranked by named
+    MMBtu within each fuel; Unattributed is left out. Columns: fuel
+    (`fuel_group_code`), supplier (display name as in M7), mmbtu (M2 basis)
+    and spend (M1: priced deliveries only). One row per fuel. This shows
+    exposure only: the data shows who delivered, not who else could have.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu,
+                   COALESCE(SUM(total_fuel_cost), 0) AS spend
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2, 3
+        ),
+        by_supplier AS (
+            -- One row per fuel × supplier, shown under its most-delivered spelling.
+            SELECT fuel, key,
+                   SUM(mmbtu) AS mmbtu,
+                   SUM(spend) AS spend,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY fuel, key
+        ),
+        ranked AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank
+            FROM by_supplier
+        )
+        SELECT fuel,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS mmbtu,
+               spend::float8 AS spend
+        FROM ranked
+        WHERE rank = 1
+        ORDER BY fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def single_supplier_plants(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M9: for each plant and fuel, how much rests on its largest named supplier.
+
+    One row per plant × fuel with named energy above zero. Columns: plant_id,
+    fuel, supplier (that plant's largest named supplier, display name as in
+    M7), supplier_mmbtu, named_mmbtu (the plant's named energy for the fuel),
+    share (supplier_mmbtu ÷ named_mmbtu) and over_half (share above 0.5).
+    Unattributed energy is left out of both sides of the share.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT plant_id,
+                   fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2, 3, 4
+        ),
+        by_supplier AS (
+            -- One row per plant × fuel × supplier, shown under its most-delivered spelling.
+            SELECT plant_id, fuel, key,
+                   SUM(mmbtu) AS mmbtu,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY plant_id, fuel, key
+        ),
+        ranked AS (
+            SELECT *,
+                   ROW_NUMBER() OVER (PARTITION BY plant_id, fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank,
+                   SUM(mmbtu) OVER (PARTITION BY plant_id, fuel) AS named_mmbtu
+            FROM by_supplier
+        )
+        SELECT plant_id,
+               fuel,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS supplier_mmbtu,
+               named_mmbtu::float8 AS named_mmbtu,
+               (mmbtu / named_mmbtu)::float8 AS share,
+               (mmbtu / named_mmbtu > 0.5) AS over_half
+        FROM ranked
+        WHERE rank = 1 AND named_mmbtu > 0
+        ORDER BY fuel, plant_id
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
 # --- Same months, same plants (M20) -----------------------------------------
 
 
