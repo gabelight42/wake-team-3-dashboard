@@ -101,7 +101,7 @@ def test_indexed_change_reconciles_to_independent_sql(engine, customer_class):
             row = got.loc[(st, year)]
             assert row["fuel_cost"] == pytest.approx(fuel_cost.loc[st, year])
             assert row["customer_price"] == pytest.approx(cust.loc[st, year])
-            assert row["fuel_index"] == pytest.approx(fi[year])
+            assert row["fuel_index"] == pytest.approx(fi[year], nan_ok=True)  # DE: $0 fuel cost every year
             assert row["price_index"] == pytest.approx(pi[year])
 
     # national

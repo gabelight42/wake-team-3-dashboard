@@ -343,7 +343,38 @@ def customer_price(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     together instead of one row per state and year.
     Columns: state (left out when national), year, revenue, mwh, price.
     """
-    raise NotImplementedError("Issue #25")
+    keys = "year" if national else "state, year"
+    return read_sql(
+        engine,
+        f"""
+        WITH s AS ({_SALES})
+        SELECT {keys}, SUM(revenue)::float8 AS revenue, SUM(mwh)::float8 AS mwh,
+               (SUM(revenue) / SUM(mwh))::float8 AS price
+        FROM s GROUP BY {keys} ORDER BY {keys}
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
+    )
+
+
+_SALES = """
+    SELECT state, report_year::int AS year,
+           sales_revenue AS revenue, sales_mwh AS mwh
+    FROM retail_sales
+    WHERE service_type = 'bundled'
+      AND sales_revenue > 0 AND sales_mwh > 0
+      AND report_year BETWEEN :a AND :b
+      AND (CAST(:cls AS text) IS NULL OR customer_class = :cls)
+"""
+
+_FUEL = """
+    SELECT state, EXTRACT(YEAR FROM report_date)::int AS year,
+           total_fuel_cost AS cost,
+           fuel_received_units * fuel_mmbtu_per_unit AS mmbtu
+    FROM fuel_receipt
+    WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+      AND total_fuel_cost IS NOT NULL
+      AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+"""
 
 
 def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
@@ -360,4 +391,33 @@ def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     Columns: state (left out when national), year, fuel_cost ($/MMBtu),
     customer_price ($/MWh), fuel_index, price_index.
     """
-    raise NotImplementedError("Issue #25")
+    keys = "year" if national else "state, year"
+    part = "" if national else "PARTITION BY state"
+    on = "USING (year)" if national else "USING (state, year)"
+    complete = "" if national else "WHERE n_years = :b - :a + 1"
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS (
+            SELECT {keys}, SUM(cost) / NULLIF(SUM(mmbtu), 0) AS fuel_cost
+            FROM ({_FUEL}) x GROUP BY {keys}
+        ), p AS (
+            SELECT {keys}, SUM(revenue) / SUM(mwh) AS customer_price
+            FROM ({_SALES}) y GROUP BY {keys}
+        ), j AS (
+            SELECT {keys}, fuel_cost, customer_price,
+                   COUNT(*) OVER ({part}) AS n_years,
+                   FIRST_VALUE(fuel_cost) OVER ({part} ORDER BY year) AS fuel_base,
+                   FIRST_VALUE(customer_price) OVER ({part} ORDER BY year) AS price_base
+            FROM f JOIN p {on}
+            WHERE fuel_cost IS NOT NULL AND customer_price IS NOT NULL
+        )
+        SELECT {keys}, fuel_cost::float8 AS fuel_cost,
+               customer_price::float8 AS customer_price,
+               (fuel_cost / NULLIF(fuel_base, 0) * 100)::float8 AS fuel_index,
+               (customer_price / NULLIF(price_base, 0) * 100)::float8 AS price_index
+        FROM j {complete}
+        ORDER BY {keys}
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
+    )
