@@ -83,17 +83,27 @@ def year_state_fuel(key: str) -> tuple[int, str | None, str | None, str]:
     year = int(year_choice[:4])
     state = None if state_choice == "All" else state_choice
     fuel = FUELS.get(fuel_choice)
-    words = ", ".join([year_choice] + [w.lower() if w == fuel_choice else w
-                                       for w in (state_choice, fuel_choice) if w != "All"])
-    return year, state, fuel, words
+    words = [year_choice]
+    if state:
+        words.append(state)
+    if fuel:
+        words.append(fuel_choice.lower())
+    return year, state, fuel, ", ".join(words)
 
 
-def pair_label(state: str, fuel: str) -> str:
-    return f"{state} {FUEL_SHORT.get(fuel, fuel)}"
+def with_pair_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Add a "pair" column naming each state-and-fuel row the way charts show it: "TX gas"."""
+    df["pair"] = df["state"] + " " + df["fuel"].map(FUEL_SHORT).fillna(df["fuel"])
+    return df
 
 
 def pairs(n: int) -> str:
     return f"{n} state-and-fuel pair" + ("" if n == 1 else "s")
+
+
+def listed(names: list[str]) -> str:
+    """Names as a sentence would list them: "FL gas, NC gas and CA gas"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def make(n: int) -> str:
@@ -118,10 +128,8 @@ def screen_money() -> None:
     by_fuel = load_spend_by_fuel(year, state, fuel).fillna(
         {"spend": 0, "spend_share": 0, "mmbtu": 0, "energy_share": 0})
     by_fuel["name"] = by_fuel["fuel"].map(FUEL_NAME)
-    ranking = load_state_fuel_ranking(year, state, fuel)
-    ranking["pair"] = [pair_label(s, f) for s, f in zip(ranking["state"], ranking["fuel"])]
-    above = load_above_going_rate(year, state, fuel)
-    above["pair"] = [pair_label(s, f) for s, f in zip(above["state"], above["fuel"])]
+    ranking = with_pair_labels(load_state_fuel_ranking(year, state, fuel))
+    above = with_pair_labels(load_above_going_rate(year, state, fuel))
 
     top_n = min(10, len(ranking))
     top_share = ranking["cumulative_share"].iloc[top_n - 1] if top_n else 0
@@ -234,10 +242,8 @@ def screen_money() -> None:
     )
     if len(above):
         first_three = above.head(3)
-        names = list(first_three["pair"])
-        named = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         charts.change_box(
-            f"start price reviews with {named}: "
+            f"start price reviews with {listed(list(first_three['pair']))}: "
             f"{charts.fmt(first_three['above_amount'].sum(), 'money')} of the "
             f"{charts.fmt(total_above, 'money')} paid above the going rate."
         )
