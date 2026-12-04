@@ -1277,3 +1277,28 @@ def same_months_left_out(
         FROM by_plant
     """
     return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
+
+
+# --- Data limitations (Issue #28) -------------------------------------------
+
+
+def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
+                     state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """What can't be known, with amounts and the screens affected (AC-41).
+
+    One row per line: "unpriced_<fuel>" for natural_gas, coal, petroleum and
+    petroleum_coke (only the chosen fuel's when `fuel` is set), "unattributed"
+    and "customer_revenue". year None means all full years (2015–2024).
+    Columns:
+      line, label
+      known    False when the figure cannot be worked out for the selection
+      share    fraction of `total` affected
+      mmbtu    energy affected (blank for customer_revenue)
+      amount   $ affected: Unattributed spend or customer revenue left out
+               (blank for unpriced lines, whose cost is not reported)
+      total    the base of `share`: MMBtu, or all customer revenue ($)
+      screens  list of screen numbers the gap affects
+      note     "cannot be known" when known is False, otherwise empty
+    share, mmbtu, amount and total are blank when known is False.
+    """
+    raise NotImplementedError("Issue #28")
