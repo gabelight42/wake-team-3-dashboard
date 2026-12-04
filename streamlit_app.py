@@ -377,11 +377,13 @@ def states_moved(prices: pd.DataFrame) -> tuple[int, int, int]:
     return int((prices["change"] < 0).sum()), int((prices["change"] > 0).sum()), len(prices)
 
 
-def blended_words(total: pd.Series, start: int) -> str:
+def blended_words(total: pd.Series, start: int, end: int) -> str:
     """The takeaway's second half: how the blended price moved, and why."""
+    if zero_price(total):
+        return "the blended price can't be compared, with a cost recorded as $0 or less"
     change = total["price_end"] - total["price_start"]
     if round(change, 3) == 0:
-        return f"the blended price per MMBtu has barely moved since {start}"
+        return f"the blended price per MMBtu has barely moved {period(start, end)}"
     if total["price_effect"] * change <= 0:
         why = "all from the shift in fuel mix"
     elif total["mix_effect"] * change <= 0:
@@ -389,7 +391,7 @@ def blended_words(total: pd.Series, start: int) -> str:
     else:
         why = "from both fuel prices and the fuel mix"
     return (f"the blended price {'rose' if change > 0 else 'fell'} "
-            f"{charts.exact(abs(change), 'money', '')} per MMBtu since {start}, {why}")
+            f"{charts.exact(abs(change), 'money', '')} per MMBtu {period(start, end)}, {why}")
 
 
 def table_by_state(df: pd.DataFrame, write) -> None:
@@ -412,7 +414,10 @@ def gas_vs_coal_lead(start, end, state, wide, overtake) -> None:
     gas, coal = wide["natural_gas"], wide["coal"]
     scope = f" in {state}" if state else ""
     where = state or "all states"
-    if len(overtake):
+    if len(overtake) and int(overtake["year"].iloc[0]) == end:
+        title = (f"Gas led coal{scope} in {end} ({percent(gas[end])} vs {percent(coal[end])}), "
+                 "overtaking it that year")
+    elif len(overtake):
         year = int(overtake["year"].iloc[0])
         title = (f"Gas has led coal{scope} every year from {year} to {end} "
                  f"({percent(overtake['gas_share'].iloc[0])} vs {percent(overtake['coal_share'].iloc[0])} "
@@ -456,18 +461,22 @@ def fuel_prices(start, end, state, by_fuel, rated, by_state) -> None:
     where = state or "all states"
     note = (f"Change in cost per MMBtu (priced deliveries, weighted by volume), by fuel, "
             f"{start} to {end}, {where}.")
+    zeroed = by_fuel[(by_fuel["price_start"] <= 0) | (by_fuel["price_end"] <= 0)]
     if len(by_fuel):
         parts = []
         if len(gas_price):
             change = gas_price["pct"].iloc[0]
-            parts.append(f"Gas got {abs(change):.0%} {'cheaper' if change < 0 else 'dearer'} "
-                         f"since {start}")
+            parts.append(f"Gas got {abs(change):.1%} {'cheaper' if change < 0 else 'dearer'} "
+                         f"{period(start, end)}")
         others = rated[rated["fuel"] != "natural_gas"]
         for verb, chosen in (("rose", others[others["change"] > 0]),
                              ("fell", others[others["change"] < 0])):
             if len(chosen):
-                parts.append(f"{listed([n.lower() for n in chosen['name']])} {verb}")
-        title = "; ".join(parts) if parts else f"No fuel price change to report since {start}"
+                named = [f"{row.name_lower} ({row.label})" for row in
+                         chosen.assign(name_lower=chosen["name"].str.lower()).itertuples()]
+                when = "" if parts else f" {period(start, end)}"
+                parts.append(f"{listed(named)} {verb}{when}")
+        title = "; ".join(parts) if parts else f"No fuel price change to report {period(start, end)}"
         charts.headline(title[0].upper() + title[1:], note)
         if len(rated):
             charts.show(charts.ranked_bar(
@@ -482,6 +491,9 @@ def fuel_prices(start, end, state, by_fuel, rated, by_state) -> None:
         })
     else:
         charts.headline(f"No fuel has a reported price in both {start} and {end}", note)
+    if len(zeroed):
+        st.markdown(f"Cost is recorded as $0 or less for {listed([n.lower() for n in zeroed['name']])} "
+                    f"in {start} or {end}, so no price change is claimed for it.")
     gas_states, coal_states = by_state["natural_gas"], by_state["coal"]
     if not state:
         lower, higher, n = states_moved(gas_states)
@@ -501,16 +513,40 @@ def fuel_prices(start, end, state, by_fuel, rated, by_state) -> None:
         table_by_state(prices, per_mmbtu)
 
 
+def missing_amount(mmbtu: float) -> str:
+    """An MMBtu amount that never rounds away to zero: "0.924B", "4.2M", "538,289"."""
+    if mmbtu >= 1e8:
+        return charts.exact(mmbtu, "count", "B")
+    return charts.exact(mmbtu, "count", "M") if mmbtu >= 1e6 else f"{mmbtu:,.0f}"
+
+
+def period(start: int, end: int) -> str:
+    """"since 2015" up to the latest full year; otherwise both ends are named."""
+    return f"since {start}" if end == int(TREND_YEARS[-1]) else f"from {start} to {end}"
+
+
+def zero_price(row) -> bool:
+    """A price of $0 or less in either year (costs reported as zero or as credits)."""
+    return row["price_start"] <= 0 or row["price_end"] <= 0
+
+
 def added_or_taken(value: float) -> str:
     """An effect on the blended price in words: "added $0.053", "took away $0.023"."""
     return f"{'added' if value >= 0 else 'took away'} {per_mmbtu(abs(value))}"
 
 
-def price_or_mix(start, end, state, total) -> None:
+def price_or_mix(start, end, state, mix, total) -> None:
     """Q6: did the blended price move because of fuel prices or the shift in fuel mix?"""
     where = state or "all states"
-    if total is not None:
+    if total is not None and zero_price(total):
+        charts.headline(
+            "The blended price can't be compared: a cost is recorded as $0 or less",
+            f"Blended cost per MMBtu is recorded as {per_mmbtu(total['price_start'])} in {start} "
+            f"and {per_mmbtu(total['price_end'])} in {end}, {where}.")
+    elif total is not None:
         change = total["price_end"] - total["price_start"]
+        larger = ("Price effect" if abs(total["price_effect"]) > abs(total["mix_effect"])
+                  else "Fuel-mix effect")
         charts.headline(
             f"Fuel mix {added_or_taken(total['mix_effect'])}, prices {added_or_taken(total['price_effect'])}: "
             f"net {signed(change)} per MMBtu",
@@ -523,18 +559,20 @@ def price_or_mix(start, end, state, total) -> None:
             "value": [total["price_effect"], total["mix_effect"], change]})
         parts["label"] = [signed(v) for v in parts["value"]]
         charts.show(charts.ranked_bar(parts, "part", "value", kind="price", labels="label",
-                                      highlight="Fuel-mix effect"))
+                                      highlight=larger))
         table({"Part": parts["part"], "Change per MMBtu": parts["label"]})
     else:
+        unpriced = [str(y) for y, column in ((start, "price_start"), (end, "price_end"))
+                    if not len(mix) or pd.isna(mix.iloc[-1][column])]
         charts.headline("The blended price can't be split for this selection",
-                        f"No cost was reported in {start} or in {end}, {where}.")
+                        f"No cost was reported in {' or in '.join(unpriced)}, {where}.")
 
 
 def missing_cost_by_year(start, end, state, shares) -> None:
     """The missing-data line: energy with no cost reported, and any with no fuel group."""
     unpriced = load_unpriced_by_year(start, end, state)
     latest = unpriced.iloc[-1]
-    gap = (f"{charts.exact(latest['unpriced_mmbtu'], 'count', 'B')} MMBtu "
+    gap = (f"{missing_amount(latest['unpriced_mmbtu'])} MMBtu "
            f"({percent(latest['unpriced_share'])}) of energy bought in {end} has no cost reported "
            "and is left out of prices. By year: "
            + ", ".join(f"{int(r.year)} {percent(r.unpriced_share)}" for r in unpriced.itertuples())
@@ -569,9 +607,9 @@ def screen_gas_vs_coal() -> None:
     overtake = load_gas_overtake_year(start, end, state)
     by_fuel = load_price_by_fuel(start, end, state)
     by_fuel["name"] = by_fuel["fuel"].map(FUEL_NAME)
-    # A starting price of $0 (costs reported as zero) has no percent change.
-    start_price = by_fuel["price_start"].where(by_fuel["price_start"] > 0)
-    by_fuel["pct"] = by_fuel["price_end"] / start_price - 1
+    # A price of $0 or less in either year (costs reported as zero) backs no change claim.
+    usable = (by_fuel["price_start"] > 0) & (by_fuel["price_end"] > 0)
+    by_fuel["pct"] = (by_fuel["price_end"] / by_fuel["price_start"] - 1).where(usable)
     by_fuel["label"] = ["—" if pd.isna(v) else f"{v:+.1%}" for v in by_fuel["pct"]]
     rated = by_fuel.dropna(subset=["pct"]).copy()  # fuels whose change can be stated
     mix = load_price_mix_effect(start, end, state)
@@ -591,22 +629,23 @@ def screen_gas_vs_coal() -> None:
         leader = (f"Gas led coal{scope} every year {start}–{end} and was "
                   f"{percent(gas[end])} of energy in {end}")
     elif coal[end] > gas[end]:
-        leader = f"Coal still led gas{scope} in {end} ({percent(coal[end])} vs {percent(gas[end])} of energy)"
+        verb = "still led" if coal[start] > gas[start] else "led"
+        leader = f"Coal {verb} gas{scope} in {end} ({percent(coal[end])} vs {percent(gas[end])} of energy)"
     else:
         leader = f"Gas was {percent(gas[end])} and coal {percent(coal[end])} of energy{scope} in {end}"
-    charts.takeaway(f"{leader}; {blended_words(total, start)}." if total is not None
+    charts.takeaway(f"{leader}; {blended_words(total, start, end)}." if total is not None
                     else f"{leader}.")
 
     tiles = [
         {"label": "Gas share of energy", "value": gas[end], "kind": "percent",
-         "delta": gas[end] - gas[start], "versus": f"vs {percent(gas[start])} in {start}"},
+         "was": {"value": gas[start], "when": f"in {start}"}},
         {"label": "Coal share of energy", "value": coal[end], "kind": "percent",
-         "delta": coal[end] - coal[start], "versus": f"vs {percent(coal[start])} in {start}"},
+         "was": {"value": coal[start], "when": f"in {start}"}},
     ]
     if total is not None:
         tiles.append({
             "label": "Blended price per MMBtu", "value": total["price_end"], "kind": "price",
-            "delta": total["price_end"] - total["price_start"],
+            "delta": None if zero_price(total) else total["price_end"] - total["price_start"],
             "versus": f"vs {charts.exact(total['price_start'], 'money', '')} in {start}"})
     if not state:
         first, last = (load_gas_coal_lead(y).iloc[0] for y in (start, end))
@@ -618,7 +657,7 @@ def screen_gas_vs_coal() -> None:
 
     gas_vs_coal_lead(start, end, state, wide, overtake)
     fuel_prices(start, end, state, by_fuel, rated, by_state)
-    price_or_mix(start, end, state, total)
+    price_or_mix(start, end, state, mix, total)
     missing_cost_by_year(start, end, state, shares)
     charts.change_box(gas_vs_coal_change(
         start, end, state, gas[end], rated[rated["fuel"] == "natural_gas"],
@@ -637,7 +676,8 @@ def gas_vs_coal_change(start, end, state, gas_share, gas_price, coal_price,
                 lower, _, n = states_moved(gas_states)
                 words += f" (cheaper in {lower} of {n} states)"
         else:
-            words = f"revisit how much we lean on gas, whose price rose {change:.1%} since {start}"
+            words = (f"revisit how much we lean on gas, whose price rose {change:.1%} "
+                     f"{period(start, end)}")
         advice.append(words)
     if not state:
         _, higher, n = states_moved(coal_states)
@@ -647,8 +687,15 @@ def gas_vs_coal_change(start, end, state, gas_share, gas_price, coal_price,
     elif len(coal_price) and coal_price["pct"].iloc[0] > 0:
         advice.append(f"review coal contracts, where the price rose {coal_price['pct'].iloc[0]:.1%}")
     if not advice:
-        advice.append(f"look beyond price here: with gas at {charts.fmt(gas_share, 'percent')} "
-                      f"of energy in {end}, neither gas nor coal shows a price rise to act on")
+        share = f"with gas at {charts.fmt(gas_share, 'percent')} of energy in {end}"
+        if len(gas_price) and len(coal_price):
+            advice.append(f"look beyond price here: {share}, neither gas nor coal shows a "
+                          "price rise to act on")
+        else:
+            missing = [word for word, df in (("gas", gas_price), ("coal", coal_price))
+                       if not len(df)]
+            advice.append(f"get complete fuel costs before acting on price: {share}, "
+                          f"{listed(missing)} prices can't be compared between {start} and {end}")
     return "; ".join(advice) + "."
 
 

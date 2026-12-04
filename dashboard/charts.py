@@ -98,7 +98,9 @@ def kpi_row(tiles: list[dict]) -> None:
     Each tile is {"label", "value", "kind"} plus, optionally, "delta" (the
     change against the comparison, same kind, written to the same precision
     as the value) and "versus" (what it is compared with, such as "vs last
-    year").
+    year"). A tile that compares two shares passes "was" instead, the earlier
+    value and its words ({"value": 0.411, "when": "in 2015"}): a change
+    between shares written with % would read as percent growth.
 
     A tile with kind "text" shows its value as written ("1,046 of 1,192"),
     and its delta, if any, as written too.
@@ -107,8 +109,12 @@ def kpi_row(tiles: list[dict]) -> None:
         if tile["kind"] == "text":
             column.metric(tile["label"], tile["value"], tile.get("delta"), delta_color="off")
             continue
-        delta = None
-        if tile.get("delta") is not None:
+        delta, arrow = None, "auto"
+        if tile.get("was") is not None:
+            before = tile["was"]["value"]
+            arrow = "up" if tile["value"] >= before else "down"
+            delta = f"{arrow} from {fmt(before, tile['kind'])} {tile['was']['when']}"
+        elif tile.get("delta") is not None:
             change = float(tile["delta"])
             sign = "+" if change >= 0 else "-"
             value = float(tile["value"])
@@ -118,7 +124,8 @@ def kpi_row(tiles: list[dict]) -> None:
             if tile.get("versus"):
                 delta += f" {tile['versus']}"
         # Comparisons stay neutral gray: color is kept for the accent and for a loss.
-        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta, delta_color="off")
+        column.metric(tile["label"], fmt(tile["value"], tile["kind"]), delta, delta_color="off",
+                      delta_arrow=arrow)
 
 
 def ranked_bar(

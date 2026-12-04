@@ -22,6 +22,7 @@ from streamlit.testing.v1 import AppTest
 
 from conftest import scalar
 from dashboard import metrics
+from dashboard.charts import ACCENT
 from dashboard.metrics import read_sql
 from test_screen1 import (
     APP, CHANGE_BOX, _decode, _element_text, _leaves, charts, page_text,
@@ -302,3 +303,88 @@ def test_ac42_screen_ends_with_change_box_citing_a_shown_figure():
     rest = text_of(at, skip_change_box=True)
     cited = re.findall(r"\$\d[\d,]*(?:\.\d+)?[KMB]?|\d+(?:\.\d+)?%|\d+ of \d+", box)
     assert any(c in rest for c in cited), f"the box cites none of the screen's figures: {cited}"
+
+
+# ---------------------------------------------------------------- review findings (PR #63)
+
+
+def change_box_of(at) -> str:
+    return next(i.value for i in at.info if CHANGE_BOX in i.value).replace("\\$", "$")
+
+
+def headlines(at) -> str:
+    """The takeaway and the section headlines."""
+    return "\n".join(e.value for e in list(at.title) + list(at.subheader)).replace("\\$", "$")
+
+
+@pytest.mark.parametrize("state", ["NH", "DE"])
+def test_review1_a_price_of_zero_backs_no_claim_or_advice(state):
+    at = open_screen(state=state)
+    said = headlines(at) + "\n" + change_box_of(at)
+    assert not re.search(r"gas[^\n;]*(cheaper|dearer|price rose)", said, re.IGNORECASE), said
+    assert "the blended price rose" not in said and "the blended price fell" not in said
+    assert "barely moved" not in said
+    assert "recorded as $0" in text_of(at)
+
+
+@pytest.mark.parametrize("state", ["ME", "HI", "DE"])
+def test_review2_a_missing_price_is_not_called_no_price_rise(state):
+    box = change_box_of(open_screen(state=state))
+    assert "neither gas nor coal shows a price rise" not in box
+    assert "can't be compared" in box, box
+
+
+def test_review3_only_the_year_without_cost_is_named(engine):
+    priced = {y: scalar(engine, """SELECT COUNT(total_fuel_cost) FROM fuel_receipt
+                  WHERE state = 'ME' AND fuel_group_code IS NOT NULL
+                    AND report_date >= make_date(:y, 1, 1)
+                    AND report_date < make_date(:y + 1, 1, 1)""", {"y": y})
+              for y in (2015, 2024)}
+    assert priced[2015] and not priced[2024]
+    text = text_of(open_screen(state="ME"))
+    assert "No cost was reported in 2024" in text
+    assert "No cost was reported in 2015" not in text
+
+
+def test_review4_coal_is_not_still_ahead_when_gas_led_at_the_start():
+    said = headlines(open_screen("2018", "2019", "NC"))
+    assert "still led" not in said and "Coal led gas in NC in 2019" in said, said
+
+
+def test_review4_a_one_year_lead_reads_as_one_year():
+    said = headlines(open_screen(state="AR"))
+    assert "from 2024 to 2024" not in said and "Gas led coal in AR in 2024" in said, said
+
+
+def test_review5_share_tiles_show_the_starting_share_not_a_percent_change():
+    deltas = {m.label: m.delta for m in open_screen().metric}
+    assert deltas["Gas share of energy"] == "up from 41.1% in 2015"
+    assert deltas["Coal share of energy"] == "down from 57.9% in 2015"
+
+
+def test_review6_an_earlier_end_year_is_named():
+    at = open_screen("2015", "2016")
+    said = headlines(at) + "\n" + change_box_of(at)
+    assert "since 2015" not in said and "from 2015 to 2016" in said, said
+
+
+def test_review7_small_missing_amounts_do_not_print_as_zero():
+    assert "0.000B" not in text_of(open_screen(state="DE"))
+
+
+def test_review8_the_price_headline_states_each_number_to_one_decimal():
+    assert ("Gas got 15.2% cheaper since 2015; coal (+11.0%), petroleum (+57.2%) and "
+            "petroleum coke (+61.2%) rose") in headlines(open_screen())
+    assert re.search(r"Petroleum \([+-]\d+\.\d%\)", headlines(open_screen(state="HI")))
+
+
+@pytest.mark.parametrize("state, larger", [("All", "Fuel-mix effect"), ("TX", "Price effect")])
+def test_review10_the_larger_effect_is_highlighted(state, larger):
+    for fig in charts(open_screen(state=state)):
+        for trace in fig.get("data", []):
+            names = [str(v) for v in _decode(trace.get("y"))]
+            if "Price effect" in names:
+                colors = dict(zip(names, trace["marker"]["color"]))
+                assert [n for n, c in colors.items() if c == ACCENT] == [larger], colors
+                return
+    pytest.fail("no price-or-mix chart")
