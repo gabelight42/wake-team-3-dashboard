@@ -31,6 +31,95 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
     return read_sql(engine, "SELECT display_name, description, granularity FROM meta.about")
 
 
+
+# --- Screen 1: Where the money goes (Issue #15) ---------------------------
+# Filters: `year` is the calendar year of `report_date`; `state` is a
+# two-letter code; `fuel` is a `fuel_group_code` ("natural_gas", "coal",
+# "petroleum", "petroleum_coke"). None means "all".
+
+# Energy in one delivery (MMBtu): physical units × heat content per unit.
+MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
+
+# The year / state / fuel filters; a filter left as None matches every row.
+FILTERS = """
+    (CAST(:year AS integer) IS NULL OR EXTRACT(YEAR FROM report_date) = :year)
+    AND (CAST(:state AS text) IS NULL OR state = :state)
+    AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+"""
+
+
+def _filter_params(year, state, fuel) -> dict:
+    return {"year": year, "state": state, "fuel": fuel}
+
+
+def spend_tiles(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M1–M3 and the unpriced-energy note (G4), as one row.
+
+    Columns: spend ($, M1, priced deliveries), mmbtu (M2, all deliveries),
+    priced_mmbtu (MMBtu of priced deliveries), cost_per_mmbtu (M3 =
+    spend ÷ priced_mmbtu), unpriced_mmbtu (MMBtu with no cost reported) and
+    unpriced_share (unpriced_mmbtu ÷ mmbtu, a fraction).
+    """
+    sql = f"""
+        WITH totals AS (
+            SELECT
+                SUM(total_fuel_cost) AS spend,
+                SUM({MMBTU}) AS mmbtu,
+                SUM(CASE WHEN total_fuel_cost IS NOT NULL THEN {MMBTU} END) AS priced_mmbtu,
+                COALESCE(SUM(CASE WHEN total_fuel_cost IS NULL THEN {MMBTU} END), 0) AS unpriced_mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+        )
+        SELECT spend, mmbtu, priced_mmbtu,
+               spend / NULLIF(priced_mmbtu, 0) AS cost_per_mmbtu,
+               unpriced_mmbtu,
+               unpriced_mmbtu / NULLIF(mmbtu, 0) AS unpriced_share
+        FROM totals
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def spend_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M11 at fuel level: one row per fuel, largest spend first.
+
+    Columns: fuel (`fuel_group_code`), spend ($, M1), spend_share (fraction
+    of total M1), mmbtu (M2) and energy_share (fraction of total M2).
+    Deliveries with no fuel group form their own "unclassified" row, so the
+    fuel amounts add up to the spend tile (one of them, KS 2022-09-01, has
+    a cost of $1.06M).
+    """
+    sql = f"""
+        WITH by_fuel AS (
+            SELECT COALESCE(fuel_group_code, 'unclassified') AS fuel,
+                   SUM(total_fuel_cost) AS spend,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+            GROUP BY 1
+        )
+        SELECT fuel,
+               spend,
+               spend / NULLIF(SUM(spend) OVER (), 0) AS spend_share,
+               mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (), 0) AS energy_share
+        FROM by_fuel
+        ORDER BY spend DESC NULLS LAST, fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+# --- Price swing screens (from main) ---------------------------------------
+
 _PRICED = """
     SELECT EXTRACT(YEAR FROM report_date)::int AS year, fuel_group_code AS fuel,
            state, SUM(total_fuel_cost) AS cost,
@@ -420,4 +509,135 @@ def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
         ORDER BY {keys}
         """,
         {"a": start_year, "b": end_year, "cls": customer_class},
+    )
+
+
+# M13: trend years run 2015-2024 only (AC-16); 2025 is a part year.
+TREND_FIRST, TREND_LAST = 2015, 2024
+
+# Years :a-:b, clipped to the trend range, and one state or all (:state).
+_TREND_YEARS_AND_STATE = f"""
+    EXTRACT(YEAR FROM report_date) BETWEEN GREATEST(:a, {TREND_FIRST}) AND LEAST(:b, {TREND_LAST})
+    AND (CAST(:state AS text) IS NULL OR state = :state)"""
+
+_YEAR = "EXTRACT(YEAR FROM report_date)::int"
+
+
+def _energy_by_fuel(key: str, where: str) -> str:
+    """Query for M2 (energy bought) per `key` and fuel, over deliveries matching `where`.
+
+    Columns: key, fuel, mmbtu. Deliveries with no fuel group count as
+    "unclassified" so shares add up to 1.
+    """
+    return f"""
+        SELECT {key} AS key,
+               COALESCE(fuel_group_code, 'unclassified') AS fuel,
+               SUM(fuel_received_units * fuel_mmbtu_per_unit)::float8 AS mmbtu
+        FROM fuel_receipt
+        WHERE {where}
+        GROUP BY 1, 2"""
+
+
+def fuel_share_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                       end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """M13 trend: each fuel's share of energy bought (M2), by year.
+
+    Columns: year, fuel, mmbtu, share. One row per fuel and year, ordered by
+    year then fuel. `share` is a fraction of that year's total M2 over all
+    deliveries; deliveries with no fuel group are their own row, fuel
+    "unclassified", so each year's shares add up to 1. Trend years run
+    2015-2024 only: years outside that range are never returned. `state`
+    limits it to one state.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel(_YEAR, _TREND_YEARS_AND_STATE)})
+        SELECT key AS year, fuel, mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (PARTITION BY key), 0) AS share
+        FROM f ORDER BY year, fuel
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def fuel_share_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M13 by state: each fuel's share of energy bought (M2) in each state, one year.
+
+    Columns: state, fuel, mmbtu, share. One row per state and fuel, ordered by
+    state then fuel. `share` is a fraction of that state's total M2 that year
+    (no-group deliveries are fuel "unclassified"), so each state's shares add
+    up to 1.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('state', 'EXTRACT(YEAR FROM report_date) = :y')})
+        SELECT key AS state, fuel, mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (PARTITION BY key), 0) AS share
+        FROM f ORDER BY state, fuel
+        """,
+        {"y": year},
+    )
+
+
+def gas_coal_lead_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M13 state count: in how many states gas or coal is the larger share of energy.
+
+    One row. Columns: states (states with any delivery that year), gas_leads,
+    coal_leads, neither (gas and coal energy equal, including states that
+    buy neither). The three counts add up to `states`.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('state', 'EXTRACT(YEAR FROM report_date) = :y')}), s AS (
+            SELECT key,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'natural_gas'), 0) AS gas,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'coal'), 0) AS coal
+            FROM f GROUP BY key
+        )
+        SELECT COUNT(*)::int AS states,
+               COUNT(*) FILTER (WHERE gas > coal)::int AS gas_leads,
+               COUNT(*) FILTER (WHERE coal > gas)::int AS coal_leads,
+               COUNT(*) FILTER (WHERE gas = coal)::int AS neither
+        FROM s
+        """,
+        {"y": year},
+    )
+
+
+def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                      end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """M13 crossover: the year gas overtook coal as the larger share of energy.
+
+    One row. Columns: year, gas_share, coal_share (fractions, for that year).
+    The year is the first in the range from which gas's share is above
+    coal's in that year and every later year of the range. No such year (or
+    gas ahead from the start): no rows. Range 2015-2024 only, as in
+    fuel_share_by_year.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel(_YEAR, _TREND_YEARS_AND_STATE)}), y AS (
+            SELECT key AS year,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'natural_gas'), 0)
+                     / NULLIF(SUM(mmbtu), 0) AS gas_share,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'coal'), 0)
+                     / NULLIF(SUM(mmbtu), 0) AS coal_share
+            FROM f GROUP BY key
+        ), r AS (
+            -- ahead_since: gas is ahead in this year and every later year
+            SELECT *, BOOL_AND(gas_share > coal_share)
+                        OVER (ORDER BY year DESC ROWS UNBOUNDED PRECEDING) AS ahead_since,
+                      MIN(year) OVER () AS first_year
+            FROM y
+        )
+        SELECT year, gas_share, coal_share
+        FROM r
+        WHERE ahead_since AND year > first_year  -- ahead from the start is no crossover
+        ORDER BY year LIMIT 1
+        """,
+        {"a": start_year, "b": end_year, "state": state},
     )
