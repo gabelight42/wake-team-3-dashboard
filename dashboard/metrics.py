@@ -116,3 +116,305 @@ def spend_by_fuel(
         ORDER BY spend DESC NULLS LAST, fuel
     """
     return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+# --- Price swing screens (from main) ---------------------------------------
+
+_PRICED = """
+    SELECT EXTRACT(YEAR FROM report_date)::int AS year, fuel_group_code AS fuel,
+           state, SUM(total_fuel_cost) AS cost,
+           SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+    FROM fuel_receipt
+    WHERE EXTRACT(YEAR FROM report_date) IN (:a, :b)
+      AND total_fuel_cost IS NOT NULL
+      AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+      AND (CAST(:state AS text) IS NULL OR state = :state)
+    GROUP BY 1, 2, 3
+"""
+
+
+def price_by_fuel(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                  state: str | None = None) -> pd.DataFrame:
+    """M3 trend: cost per MMBtu for each fuel in two years (priced deliveries only).
+
+    Columns: fuel, price_start, price_end, change. `state` limits it to one state.
+    Only fuels priced in both years are listed.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH d AS ({_PRICED}), f AS (
+            SELECT fuel,
+                   SUM(cost) FILTER (WHERE year = :a) / NULLIF(SUM(mmbtu) FILTER (WHERE year = :a), 0) AS p0,
+                   SUM(cost) FILTER (WHERE year = :b) / NULLIF(SUM(mmbtu) FILTER (WHERE year = :b), 0) AS p1
+            FROM d GROUP BY fuel
+        )
+        SELECT fuel, p0::float8 AS price_start, p1::float8 AS price_end,
+               (p1 - p0)::float8 AS change
+        FROM f WHERE p0 IS NOT NULL AND p1 IS NOT NULL ORDER BY fuel
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def price_by_state(engine: sqlalchemy.Engine, fuel: str, start_year: int,
+                   end_year: int) -> pd.DataFrame:
+    """M3 trend: one fuel's cost per MMBtu by state, only states with both years.
+
+    Columns: state, price_start, price_end, change.
+    """
+    return read_sql(
+        engine,
+        f"""
+        WITH d AS ({_PRICED}), s AS (
+            SELECT state,
+                   SUM(cost) FILTER (WHERE year = :a) / NULLIF(SUM(mmbtu) FILTER (WHERE year = :a), 0) AS p0,
+                   SUM(cost) FILTER (WHERE year = :b) / NULLIF(SUM(mmbtu) FILTER (WHERE year = :b), 0) AS p1
+            FROM d WHERE fuel = :fuel GROUP BY state
+        )
+        SELECT state, p0::float8 AS price_start, p1::float8 AS price_end,
+               (p1 - p0)::float8 AS change
+        FROM s WHERE p0 IS NOT NULL AND p1 IS NOT NULL ORDER BY state
+        """,
+        {"a": start_year, "b": end_year, "state": None, "fuel": fuel},
+    )
+
+
+def price_mix_effect(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                     state: str | None = None) -> pd.DataFrame:
+    """M14: the change in blended price split into price and fuel-mix effects.
+
+    One row per fuel plus a 'total' row. Columns: fuel, share_start, share_end
+    (share of priced MMBtu), price_start, price_end, price_effect, mix_effect.
+    The total row's two effects add exactly to its price_end - price_start.
+    A fuel sold in only one year uses that year's price for the other, so its
+    whole contribution counts as mix and the parts still add up exactly.
+    """
+    d = read_sql(engine, _PRICED, {"a": start_year, "b": end_year, "state": state})
+    g = d.groupby(["fuel", "year"])[["cost", "mmbtu"]].sum().unstack("year")
+    cols = ["fuel", "share_start", "share_end", "price_start", "price_end",
+            "price_effect", "mix_effect"]
+    if g.empty:
+        return pd.DataFrame(columns=cols)
+    cost = g["cost"].reindex(columns=[start_year, end_year])
+    mmbtu = g["mmbtu"].reindex(columns=[start_year, end_year])
+    share = (mmbtu / mmbtu.sum()).fillna(0.0)
+    price = cost / mmbtu
+    p0 = price[start_year].fillna(price[end_year])
+    p1 = price[end_year].fillna(price[start_year])
+    s0, s1 = share[start_year], share[end_year]
+    out = pd.DataFrame({
+        "fuel": share.index, "share_start": s0.values, "share_end": s1.values,
+        "price_start": p0.values, "price_end": p1.values,
+        "price_effect": (s0 * (p1 - p0)).values,
+        "mix_effect": ((s1 - s0) * p1).values,
+    })
+    out = out.dropna(subset=["price_start", "price_end"]).sort_values("fuel")
+    blended0 = cost[start_year].sum() / mmbtu[start_year].sum()
+    blended1 = cost[end_year].sum() / mmbtu[end_year].sum()
+    total = {"fuel": "total", "share_start": out["share_start"].sum(),
+             "share_end": out["share_end"].sum(),
+             "price_start": blended0, "price_end": blended1,
+             "price_effect": out["price_effect"].sum(),
+             "mix_effect": out["mix_effect"].sum()}
+    return pd.concat([out, pd.DataFrame([total])], ignore_index=True)[cols]
+
+
+def state_fuel_ranking(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M11: every state-and-fuel combination ranked by spend (priced deliveries).
+
+    Columns: state, fuel, spend (dollars), share (0-1 of total spend that year),
+    cumulative_share (running total of share, biggest first).
+    """
+    return read_sql(
+        engine,
+        """
+        WITH combo AS (
+            SELECT state, fuel_group_code AS fuel, SUM(total_fuel_cost) AS spend
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) = :year
+              AND total_fuel_cost IS NOT NULL
+              AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+            GROUP BY state, fuel_group_code
+        )
+        SELECT state, fuel, spend::float8 AS spend,
+               (spend / SUM(spend) OVER ())::float8 AS share,
+               (SUM(spend) OVER (ORDER BY spend DESC, state, fuel)
+                / SUM(spend) OVER ())::float8 AS cumulative_share
+        FROM combo
+        ORDER BY spend DESC, state, fuel
+        """,
+        {"year": year},
+    )
+
+
+def above_going_rate(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+    """M12: where a state pays more than the going rate for a fuel.
+
+    One row per state-and-fuel combination whose cost per MMBtu is above the
+    volume-weighted price of that fuel across all states that year.
+    Columns: state, fuel, price, going_rate, priced_mmbtu, above_amount
+    (dollars), biggest first. Only positive gaps count.
+    """
+    return read_sql(
+        engine,
+        """
+        WITH combo AS (
+            SELECT state, fuel_group_code AS fuel,
+                   SUM(total_fuel_cost) AS cost,
+                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) = :year
+              AND total_fuel_cost IS NOT NULL
+              AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+            GROUP BY state, fuel_group_code
+        ), rated AS (
+            SELECT *, cost / NULLIF(mmbtu, 0) AS price,
+                   SUM(cost) OVER (PARTITION BY fuel)
+                   / NULLIF(SUM(mmbtu) OVER (PARTITION BY fuel), 0) AS going_rate
+            FROM combo
+        )
+        SELECT state, fuel, price::float8 AS price, going_rate::float8 AS going_rate,
+               mmbtu::float8 AS priced_mmbtu,
+               ((price - going_rate) * mmbtu)::float8 AS above_amount
+        FROM rated
+        WHERE price > going_rate
+        ORDER BY above_amount DESC, state, fuel
+        """,
+        {"year": year},
+    )
+
+
+def supplier_concentration(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                           state: str | None = None) -> pd.DataFrame:
+    """M8: supplier concentration score (HHI) for each fuel and year.
+
+    HHI = sum over named suppliers of (share of that fuel's named energy, in
+    percent) squared, from 0 to 10,000. Supplier names are matched ignoring
+    case, spacing and punctuation. "Various (natural gas spot purchases only)"
+    is Unattributed and left out. Columns: year, fuel, hhi, n_suppliers.
+    """
+    return read_sql(
+        engine,
+        """
+        WITH named AS (
+            SELECT EXTRACT(YEAR FROM report_date)::int AS year,
+                   fuel_group_code AS fuel,
+                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS supplier,
+                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+              AND fuel_group_code IS NOT NULL AND supplier_name IS NOT NULL
+              AND LOWER(supplier_name) <> 'various (natural gas spot purchases only)'
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+            GROUP BY 1, 2, 3
+        )
+        , shares AS (
+            SELECT year, fuel,
+                   mmbtu / SUM(mmbtu) OVER (PARTITION BY year, fuel) * 100 AS pct
+            FROM named
+        )
+        SELECT year, fuel, SUM(pct * pct)::float8 AS hhi, COUNT(*)::int AS n_suppliers
+        FROM shares
+        GROUP BY year, fuel
+        ORDER BY year, fuel
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def contract_vs_spot(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                     state: str | None = None) -> pd.DataFrame:
+    """M3 by contract kind: cost per MMBtu on contract, spot and tolling, by fuel and year.
+
+    Contract = codes C and NC, spot = S, tolling = T, anything else 'unknown'.
+    Columns: year, fuel, kind, price, priced_mmbtu, deliveries (all),
+    priced_deliveries. Price is empty when a group has no priced energy.
+    """
+    return read_sql(
+        engine,
+        """
+        SELECT EXTRACT(YEAR FROM report_date)::int AS year,
+               fuel_group_code AS fuel,
+               CASE WHEN contract_type_code IN ('C', 'NC') THEN 'contract'
+                    WHEN contract_type_code = 'S' THEN 'spot'
+                    WHEN contract_type_code = 'T' THEN 'tolling'
+                    ELSE 'unknown' END AS kind,
+               (SUM(total_fuel_cost) / NULLIF(SUM(CASE WHEN total_fuel_cost IS NOT NULL
+                    THEN fuel_received_units * fuel_mmbtu_per_unit END), 0))::float8 AS price,
+               COALESCE(SUM(CASE WHEN total_fuel_cost IS NOT NULL
+                    THEN fuel_received_units * fuel_mmbtu_per_unit END), 0)::float8 AS priced_mmbtu,
+               COUNT(*)::int AS deliveries,
+               COUNT(total_fuel_cost)::int AS priced_deliveries
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND fuel_group_code IS NOT NULL
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        GROUP BY 1, 2, 3
+        ORDER BY 1, 2, 3
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def tolling_unpriced_share(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                           state: str | None = None) -> pd.DataFrame:
+    """One row: tolling deliveries, how many have no cost, and that share (0-1)."""
+    return read_sql(
+        engine,
+        """
+        SELECT COUNT(*)::int AS tolling_deliveries,
+               (COUNT(*) - COUNT(total_fuel_cost))::int AS unpriced_deliveries,
+               ((COUNT(*) - COUNT(total_fuel_cost))::float8 / NULLIF(COUNT(*), 0)) AS share
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND fuel_group_code IS NOT NULL AND contract_type_code = 'T'
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
+
+
+def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                state: str | None = None) -> pd.DataFrame:
+    """M6: how much contract and spot prices swing from year to year, by fuel.
+
+    For each fuel and contract kind (contract = codes C and NC, spot = S;
+    tolling and unlabelled deliveries are left out), take M3 (cost per MMBtu
+    of priced deliveries) for each year, the % change between each pair of
+    consecutive years that both have a price, and the sample standard
+    deviation (n - 1) of those changes. `state` limits it to one state.
+    Columns: fuel, kind, swing (0-1, e.g. 0.229 = 22.9%), changes (how many
+    year-over-year changes it rests on). Swing is empty with fewer than two.
+    """
+    return read_sql(
+        engine,
+        """
+        WITH p AS (
+            SELECT EXTRACT(YEAR FROM report_date)::int AS year,
+                   fuel_group_code AS fuel,
+                   CASE WHEN contract_type_code IN ('C', 'NC') THEN 'contract'
+                        WHEN contract_type_code = 'S' THEN 'spot' END AS kind,
+                   SUM(total_fuel_cost)
+                     / NULLIF(SUM(fuel_received_units * fuel_mmbtu_per_unit), 0) AS price
+            FROM fuel_receipt
+            WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+              AND total_fuel_cost IS NOT NULL AND fuel_group_code IS NOT NULL
+              AND contract_type_code IN ('C', 'NC', 'S')
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+            GROUP BY 1, 2, 3
+        ), c AS (
+            -- % change only between back-to-back years; a gap year breaks the chain
+            SELECT fuel, kind,
+                   CASE WHEN LAG(year) OVER w = year - 1
+                        THEN (price - LAG(price) OVER w) / NULLIF(LAG(price) OVER w, 0)
+                   END AS change
+            FROM p
+            WINDOW w AS (PARTITION BY fuel, kind ORDER BY year)
+        )
+        SELECT fuel, kind, STDDEV_SAMP(change)::float8 AS swing,
+               COUNT(change)::int AS changes
+        FROM c GROUP BY fuel, kind ORDER BY fuel, kind
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
