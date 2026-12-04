@@ -10,7 +10,8 @@ design.md in the same commit.
 
 Number kinds: "money" ($1,234, or $5.65 under $10), "count" (1,234),
 "percent" (12.3%, from a fraction such as 0.123), "score" (0.97, a
-correlation from -1 to 1).
+correlation from -1 to 1), "price" ($2.699, dollars per MMBtu to the three
+decimals spec.md checks).
 """
 
 import pandas as pd
@@ -28,10 +29,11 @@ TEXT = "#1F2933"
 
 # d3 formats for chart labels, Python formats for headline numbers. Money
 # under $10 keeps its cents: a $5.65 average order must not read as $6.
-_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f", "score": ".2f"}
+_D3 = {"money": "$,.0f", "count": ",.0f", "percent": ".1%", "cents": "$,.2f", "score": ".2f",
+       "price": "$,.3f"}
 _PY = {
     "money": "${:,.0f}", "count": "{:,.0f}", "percent": "{:.1%}", "cents": "${:,.2f}",
-    "score": "{:.2f}",
+    "score": "{:.2f}", "price": "${:,.3f}",
 }
 
 
@@ -126,12 +128,14 @@ def ranked_bar(
     kind: str = "money",
     highlight: str | None = None,
     top: int = 10,
+    labels: str | None = None,
 ) -> go.Figure:
     """Items ranked by size: horizontal bars, largest at the top.
 
     The highlighted item (the largest, unless named) gets the accent color;
     the rest stay neutral. Each bar carries its value, so the chart needs no
-    axis numbers or gridlines.
+    axis numbers or gridlines. `labels` names a column of ready-written bar
+    labels, for figures such as signed changes ("+$0.030").
     """
     data = df.nlargest(top, value)
     focus = highlight if highlight is not None else data.iloc[0][label]
@@ -139,10 +143,11 @@ def ranked_bar(
     d3 = _D3[_kind(kind, data[value].abs().max())]
     fig = px.bar(data, x=value, y=label, orientation="h")
     precision = _kind(kind, data[value].abs().max())
-    labels = [_short(v, kind) or _PY[precision].format(v) for v in data[value]]
+    written = (list(data[labels]) if labels
+               else [_short(v, kind) or _PY[precision].format(v) for v in data[value]])
     fig.update_traces(
         marker_color=colors,
-        text=labels,
+        text=written,
         texttemplate="%{text}",
         textposition="outside",
         cliponaxis=False,
@@ -150,6 +155,10 @@ def ranked_bar(
     )
     fig.update_yaxes(categoryorder="total ascending", title=None)
     fig.update_xaxes(visible=False, rangemode="tozero")
+    low, high = min(data[value].min(), 0), max(data[value].max(), 0)
+    if low < 0:  # leave room for the labels outside bars that point left
+        room = 0.3 * (high - low)
+        fig.update_xaxes(range=[low - room, high + room])
     return _house(fig, height=max(240, 34 * len(data) + 60))
 
 
@@ -189,16 +198,29 @@ def trend_line(
                 line={"color": color, "width": 3 if color == ACCENT else 2},
                 hovertemplate=f"{trace.name} %{{x}}: %{{y:{d3}}}<extra></extra>",
             )
-        for name, group in data.groupby(series, sort=False):
-            last = group.iloc[-1]
+        ends = data.groupby(series, sort=False).tail(1).sort_values(value)
+        span = (data[value].max() - data[value].min()) or 1
+        taken = None  # height, in pixels, of the label below
+        for _, last in ends.iterrows():
+            name = last[series]
+            # Lines that end close together get their labels stacked, not overprinted.
+            at = (last[value] - data[value].min()) / span * 270
+            placed = at if taken is None else max(at, taken + 17)
+            taken = placed
             color = ACCENT if name == focus else TEXT
             fig.add_annotation(
                 x=last[date], y=last[value], text=f"{name} {fmt(last[value], kind)}",
-                showarrow=False, xanchor="left", xshift=8, font={"color": color, "size": 14},
+                showarrow=False, xanchor="left", xshift=8, yshift=placed - at,
+                font={"color": color, "size": 14},
             )
     fig.update_xaxes(title=None, showgrid=False)
     fig.update_yaxes(title=None, tickformat=d3, gridcolor="#ECEEF1")
-    return _house(fig, height=320)
+    if pd.api.types.is_integer_dtype(data[date]):  # years: whole numbers only
+        fig.update_xaxes(dtick=1, tickformat="d")
+    fig = _house(fig, height=320)
+    if series is not None:
+        fig.update_layout(margin={"r": 180})  # room for the line labels
+    return fig
 
 
 def show(fig: go.Figure) -> None:

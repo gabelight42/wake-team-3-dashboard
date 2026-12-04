@@ -411,6 +411,101 @@ def tolling_unpriced_share(engine: sqlalchemy.Engine, start_year: int, end_year:
     )
 
 
+# The 10% rule (M4): a plant is compared only when its spot energy that year is
+# at least this share of its contract energy.
+SPOT_SHARE_RULE = 0.10
+
+# One row per plant × fuel × year that bought both on contract (C, NC) and on
+# spot (S), with both sides priced and the 10% rule met. Tolling and unlabelled
+# deliveries are left out. The rule, the prices and the saving all use priced
+# deliveries only.
+_SAME_PLANT_GAPS = f"""
+    WITH sides AS (
+        SELECT plant_id, fuel_group_code AS fuel,
+               EXTRACT(YEAR FROM report_date)::int AS year,
+               MIN(state) AS state,
+               SUM(total_fuel_cost) FILTER (WHERE contract_type_code <> 'S') AS contract_cost,
+               SUM(total_fuel_cost) FILTER (WHERE contract_type_code = 'S') AS spot_cost,
+               SUM({MMBTU}) FILTER (WHERE contract_type_code <> 'S'
+                    AND total_fuel_cost IS NOT NULL) AS contract_mmbtu,
+               SUM({MMBTU}) FILTER (WHERE contract_type_code = 'S'
+                    AND total_fuel_cost IS NOT NULL) AS spot_mmbtu
+        FROM fuel_receipt
+        WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
+          AND contract_type_code IN ('C', 'NC', 'S')
+          AND fuel_group_code IS NOT NULL
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
+        GROUP BY 1, 2, 3
+    ), compared AS (
+        SELECT sides.*,
+               contract_cost / contract_mmbtu AS contract_price,
+               spot_cost / spot_mmbtu AS spot_price,
+               contract_cost / contract_mmbtu - spot_cost / spot_mmbtu AS gap
+        FROM sides
+        WHERE contract_mmbtu > 0 AND spot_mmbtu > 0
+          AND spot_mmbtu >= :rule * contract_mmbtu
+    ), gaps AS (
+        SELECT compared.*, GREATEST(gap, 0) * contract_mmbtu AS saving
+        FROM compared
+    )
+"""
+
+
+def _gap_params(start_year, end_year, state, fuel) -> dict:
+    return {"a": start_year, "b": end_year, "state": state, "fuel": fuel,
+            "rule": SPOT_SHARE_RULE}
+
+
+def contract_spot_gap(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                      state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M4 and M5: each plant's contract price against its own spot price.
+
+    Every comparison that meets the 10% rule, largest estimated saving first.
+    Columns: plant_id, plant_name, state, fuel, year, contract_price and
+    spot_price ($/MMBtu), gap (contract − spot), contract_mmbtu and spot_mmbtu
+    (priced deliveries), saving ($: gap × contract MMBtu where the gap is above
+    zero, otherwise 0).
+    """
+    return read_sql(
+        engine,
+        _SAME_PLANT_GAPS + """
+        SELECT g.plant_id, p.plant_name, g.state, g.fuel, g.year,
+               g.contract_price::float8 AS contract_price,
+               g.spot_price::float8 AS spot_price,
+               g.gap::float8 AS gap,
+               g.contract_mmbtu::float8 AS contract_mmbtu,
+               g.spot_mmbtu::float8 AS spot_mmbtu,
+               g.saving::float8 AS saving
+        FROM gaps AS g
+        LEFT JOIN plant AS p ON p.plant_id = g.plant_id
+        ORDER BY g.saving DESC, g.gap DESC, g.plant_id, g.fuel, g.year
+        """,
+        _gap_params(start_year, end_year, state, fuel),
+    )
+
+
+def estimated_saving(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                     state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M5 total, as one row.
+
+    Columns: comparisons (plant × fuel × year meeting the 10% rule), costlier
+    (those where contract cost more), plants (distinct plants among the
+    costlier ones), saving ($, 0 when nothing is costlier).
+    """
+    return read_sql(
+        engine,
+        _SAME_PLANT_GAPS + """
+        SELECT COUNT(*)::int AS comparisons,
+               (COUNT(*) FILTER (WHERE gap > 0))::int AS costlier,
+               (COUNT(DISTINCT plant_id) FILTER (WHERE gap > 0))::int AS plants,
+               COALESCE(SUM(saving), 0)::float8 AS saving
+        FROM gaps
+        """,
+        _gap_params(start_year, end_year, state, fuel),
+    )
+
+
 def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
                 state: str | None = None) -> pd.DataFrame:
     """M6: how much contract and spot prices swing from year to year, by fuel.
@@ -548,6 +643,90 @@ def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     )
 
 
+def _yearly_changes(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                    customer_class: str | None):
+    """Fuel cost (M3, all fuels) and customer price (M10) per state x year.
+
+    Returns (levels, changes): two dicts of wide tables keyed "fuel" and
+    "price", one row per state with fuel data, one column per year. Changes
+    are year-on-year percentage changes (first year dropped); a missing year
+    leaves a gap rather than bridging it.
+    """
+    df = read_sql(
+        engine,
+        f"""
+        WITH f AS (
+            SELECT state, year, SUM(cost) / NULLIF(SUM(mmbtu), 0) AS fuel
+            FROM ({_FUEL}) x GROUP BY state, year
+        ), p AS (
+            SELECT state, year, SUM(revenue) / SUM(mwh) AS price
+            FROM ({_SALES}) y GROUP BY state, year
+        )
+        SELECT state, year, fuel::float8 AS fuel, price::float8 AS price
+        FROM f LEFT JOIN p USING (state, year)
+        """,
+        {"a": start_year, "b": end_year, "cls": customer_class},
+    )
+    years = range(start_year, end_year + 1)
+    levels = {k: df.pivot(index="state", columns="year", values=k).reindex(columns=years)
+              for k in ("fuel", "price")}
+    changes = {k: v.pct_change(axis=1, fill_method=None).iloc[:, 1:]
+               for k, v in levels.items()}
+    return levels, changes
+
+
+def co_movement(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                customer_class: str | None = None) -> pd.DataFrame:
+    """M16: how closely fuel cost and customer price move together, by state.
+
+    For each state, the correlation of yearly percentage changes in fuel cost
+    (M3, all fuels) and customer price (M10, bundled service). A state is
+    scored only when both measures exist in every year from start_year to
+    end_year (2015-2024 gives nine changes: "indicative"); otherwise its
+    correlation is blank and it is listed as unscored. `customer_class`
+    applies to customer price only.
+    Columns: state, changes (yearly changes with both measures), correlation.
+    """
+    _, ch = _yearly_changes(engine, start_year, end_year, customer_class)
+    full = end_year - start_year
+    rows = []
+    for s in ch["fuel"].index:
+        pair = pd.DataFrame({"f": ch["fuel"].loc[s], "c": ch["price"].loc[s]}).dropna()
+        corr = pair["f"].corr(pair["c"]) if len(pair) == full else float("nan")
+        rows.append({"state": s, "changes": len(pair), "correlation": corr})
+    return pd.DataFrame(rows, columns=["state", "changes", "correlation"])
+
+
+def fall_together(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                  customer_class: str | None = None) -> pd.DataFrame:
+    """M17: when fuel cost fell, did customer price fall too? By state.
+
+    Scored states only (both measures in every year, as for M16). For each:
+    fuel_falls (years fuel cost fell), both_fall (of those, years customer
+    price also fell), rate (both_fall / fuel_falls; blank with no falls),
+    fuel_lower (fuel cost lower in end_year than start_year) and
+    price_higher (customer price higher in end_year than start_year).
+    `customer_class` applies to customer price only.
+    """
+    lv, ch = _yearly_changes(engine, start_year, end_year, customer_class)
+    full = end_year - start_year
+    rows = []
+    for s in ch["fuel"].index:
+        pair = pd.DataFrame({"f": ch["fuel"].loc[s], "c": ch["price"].loc[s]}).dropna()
+        if len(pair) != full:
+            continue
+        falls = int((pair["f"] < 0).sum())
+        both = int(((pair["f"] < 0) & (pair["c"] < 0)).sum())
+        rows.append({
+            "state": s, "fuel_falls": falls, "both_fall": both,
+            "rate": both / falls if falls else float("nan"),
+            "fuel_lower": bool(lv["fuel"].loc[s, end_year] < lv["fuel"].loc[s, start_year]),
+            "price_higher": bool(lv["price"].loc[s, end_year] > lv["price"].loc[s, start_year]),
+        })
+    return pd.DataFrame(rows, columns=["state", "fuel_falls", "both_fall", "rate",
+                                       "fuel_lower", "price_higher"])
+
+
 # M13: trend years run 2015-2024 only (AC-16); 2025 is a part year.
 TREND_FIRST, TREND_LAST = 2015, 2024
 
@@ -671,9 +850,8 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
             FROM y
         )
         SELECT year, gas_share, coal_share
-        FROM r
-        WHERE ahead_since AND year > first_year  -- ahead from the start is no crossover
-        ORDER BY year LIMIT 1
+        FROM (SELECT * FROM r WHERE ahead_since ORDER BY year LIMIT 1) AS since
+        WHERE year > first_year  -- ahead from the start is no crossover
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
@@ -924,6 +1102,138 @@ def single_supplier_by_fuel(
     return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
+# --- Total to check and bridge lines (M18, M19, Issue #27) ----------------
+
+PARTIAL_YEAR = 2025
+PARTIAL_LABEL = "Partial: Jan–Nov, preliminary"
+FINANCE_NOTE = (
+    "Compare this total with Finance's figure for the same years and scope "
+    "before the review. Finance's number is not available to this dashboard."
+)
+
+# Every delivery under the state and fuel filters, with the price used to value
+# it if its cost is missing: that fuel's weighted price that year, all states.
+_BRIDGE_ROWS = f"""
+    WITH prices AS (
+        SELECT EXTRACT(YEAR FROM report_date)::int AS year, fuel_group_code,
+               SUM(total_fuel_cost)
+                 / NULLIF(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NOT NULL), 0) AS price
+        FROM fuel_receipt
+        GROUP BY 1, 2
+    ), deliveries AS (
+        SELECT EXTRACT(YEAR FROM r.report_date)::int AS year,
+               r.total_fuel_cost AS cost, r.contract_type_code AS code,
+               r.fuel_group_code AS fuel, LOWER(r.supplier_name) AS supplier,
+               {MMBTU} AS mmbtu,
+               CASE WHEN r.total_fuel_cost IS NULL THEN {MMBTU} * p.price END AS estimate
+        FROM fuel_receipt AS r
+        LEFT JOIN prices AS p
+          ON p.year = EXTRACT(YEAR FROM r.report_date)::int
+         AND p.fuel_group_code = r.fuel_group_code
+        WHERE (CAST(:state AS text) IS NULL OR r.state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR r.fuel_group_code = :fuel)
+    )
+"""
+
+# The selected year, or every full year when no year is chosen.
+_IN_SCOPE = """
+    (year = CAST(:year AS integer)
+     OR (CAST(:year AS integer) IS NULL AND year <> :partial))
+"""
+
+# line, label, condition, amount, counted in the dashboard total.
+_BRIDGE_LINES = (
+    ("unpriced", "No cost reported (value is an estimate)",
+     "cost IS NULL", "estimate", False),
+    ("negative_cost", "Negative cost entries (net)", "cost < 0", "cost", True),
+    ("zero_cost", "Zero cost entries", "cost = 0", "cost", True),
+    ("no_contract_label", "No contract label",
+     "(code IS NULL OR code NOT IN ('C', 'NC', 'S', 'T'))", "cost", True),
+    ("tolling", "Tolling agreements (not in same-plant comparisons)",
+     "code = 'T'", "cost", True),
+    ("unattributed", "Unattributed supplier (spot gas)",
+     f"supplier = '{UNATTRIBUTED_NAME}'", "cost", True),
+    ("unclassified_fuel", "Unclassified fuel", "fuel IS NULL", "cost", True),
+    ("part_year_2025", f"{PARTIAL_YEAR}, January to November ({PARTIAL_LABEL})",
+     "year = :partial", "cost", False),
+)
+
+
+def _bridge_params(year, state, fuel) -> dict:
+    return {**_filter_params(year, state, fuel), "partial": PARTIAL_YEAR}
+
+
+def total_to_check(engine: sqlalchemy.Engine, year: int | None = None,
+                   state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M18: the total to compare with Finance's figure, by year and overall.
+
+    One row per year, then an overall row (year empty). With no year chosen the
+    overall row covers full years only, so 2025 is listed but not added in.
+    Columns: year, partial (True for 2025), spend ($, M1), unpriced_estimate
+    ($, estimated value of deliveries with no cost) and all_in (spend plus
+    that estimate). Show FINANCE_NOTE beside it.
+    """
+    sums = """COALESCE(SUM(cost), 0)::float8 AS spend,
+              COALESCE(SUM(estimate), 0)::float8 AS unpriced_estimate,
+              (COALESCE(SUM(cost), 0) + COALESCE(SUM(estimate), 0))::float8 AS all_in"""
+    out = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"""
+        SELECT year, year = :partial AS partial, {sums}
+        FROM deliveries
+        WHERE CAST(:year AS integer) IS NULL OR year = :year
+        GROUP BY year
+        UNION ALL
+        SELECT NULL, COALESCE(CAST(:year AS integer) = :partial, FALSE), {sums}
+        FROM deliveries
+        WHERE {_IN_SCOPE}
+        ORDER BY 1 NULLS LAST
+        """,
+        _bridge_params(year, state, fuel),
+    )
+    out["year"] = out["year"].astype("Int64")
+    return out
+
+
+def bridge_lines(engine: sqlalchemy.Engine, year: int | None = None,
+                 state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """M19: what could explain a difference from Finance's figure, with amounts.
+
+    One row per line, always all of them (zeros when nothing matches). Columns:
+    line, label, deliveries, mmbtu, amount ($; an estimate for "unpriced"),
+    in_total (True when the amount is already inside the M18 total). Lines
+    cover the chosen year, or all full years; "part_year_2025" is always 2025.
+    Lines can overlap, so they are not meant to be added together.
+    """
+    columns = []
+    for key, _, condition, amount, _ in _BRIDGE_LINES:
+        where = condition if key == "part_year_2025" else f"{condition} AND {_IN_SCOPE}"
+        columns += [
+            f"(COUNT(*) FILTER (WHERE {where}))::int AS {key}__deliveries",
+            f"COALESCE(SUM(mmbtu) FILTER (WHERE {where}), 0)::float8 AS {key}__mmbtu",
+            f"COALESCE(SUM({amount}) FILTER (WHERE {where}), 0)::float8 AS {key}__amount",
+        ]
+    wide = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"SELECT {', '.join(columns)} FROM deliveries",
+        _bridge_params(year, state, fuel),
+    ).iloc[0]
+    return pd.DataFrame(
+        [
+            {
+                "line": key,
+                "label": label,
+                "deliveries": int(wide[f"{key}__deliveries"]),
+                "mmbtu": float(wide[f"{key}__mmbtu"]),
+                "amount": float(wide[f"{key}__amount"]),
+                # Choosing 2025 itself makes the 2025 line the total.
+                "in_total": in_total or (key == "part_year_2025" and year == PARTIAL_YEAR),
+            }
+            for key, label, _, _, in_total in _BRIDGE_LINES
+        ]
+    )
+
+
 # --- Same months, same plants (M20) -----------------------------------------
 
 
@@ -1079,3 +1389,155 @@ def same_months_left_out(
         FROM by_plant
     """
     return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
+
+
+# --- Data limitations (Issue #28) -------------------------------------------
+
+FIRST_YEAR = 2015
+LAST_FULL_YEAR = PARTIAL_YEAR - 1
+FUEL_LABELS = {
+    "natural_gas": "Natural gas",
+    "coal": "Coal",
+    "petroleum": "Petroleum",
+    "petroleum_coke": "Petroleum coke",
+}
+CANNOT_BE_KNOWN = "cannot be known"
+
+
+def _limitation(line, label, total, part, screens, mmbtu=None, amount=None,
+                unpriced_mmbtu=None, note="") -> dict:
+    """One row of the limitations note; no total means nothing can be said."""
+    known = bool(total > 0)
+    blank = float("nan")
+    return {
+        "line": line,
+        "label": label,
+        "known": known,
+        "share": part / total if known else blank,
+        "mmbtu": mmbtu if known and mmbtu is not None else blank,
+        "amount": amount if known and amount is not None else blank,
+        "total": total if known else blank,
+        "unpriced_mmbtu": unpriced_mmbtu if known and unpriced_mmbtu is not None else blank,
+        "screens": screens,
+        "note": note if known else CANNOT_BE_KNOWN,
+    }
+
+
+def limitations_note(engine: sqlalchemy.Engine, year: int | None = None,
+                     state: str | None = None, fuel: str | None = None) -> pd.DataFrame:
+    """What can't be known, with amounts and the screens affected (AC-41).
+
+    One row per line: "unpriced_<fuel>" for natural_gas, coal, petroleum and
+    petroleum_coke (only the chosen fuel's when `fuel` is set), "unattributed"
+    and "customer_revenue". year None means all full years (2015–2024).
+    Columns:
+      line, label
+      known    False when the figure cannot be worked out for the selection
+      share    fraction of `total` affected
+      mmbtu    energy affected (blank for customer_revenue)
+      amount   $ affected: Unattributed spend or customer revenue left out
+               (blank for unpriced lines, whose cost is not reported)
+      total    the base of `share`: MMBtu, or all customer revenue ($)
+      screens  list of screen numbers the gap affects
+      unpriced_mmbtu
+               Unattributed energy with no cost reported, which `amount` does
+               not cover (blank for other lines)
+      note     "cannot be known" when known is False; "spend cannot be known"
+               when there is Unattributed energy but none of it has a cost
+               (amount is then blank); otherwise empty
+    share, mmbtu, amount, total and unpriced_mmbtu are blank when known is False.
+    """
+    fuels = [fuel] if fuel else list(FUEL_LABELS)
+    deliveries = read_sql(
+        engine,
+        _BRIDGE_ROWS + f"""
+        SELECT fuel,
+               COALESCE(SUM(mmbtu), 0)::float8 AS mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE cost IS NULL), 0)::float8 AS unpriced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
+                   AS unattributed_mmbtu,
+               COALESCE(SUM(cost) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'), 0)::float8
+                   AS unattributed_spend,
+               (COUNT(*) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'))::int
+                   AS unattributed_deliveries,
+               (COUNT(cost) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'))::int
+                   AS unattributed_priced_deliveries,
+               COALESCE(SUM(mmbtu) FILTER (WHERE supplier = '{UNATTRIBUTED_NAME}'
+                                           AND cost IS NULL), 0)::float8
+                   AS unattributed_unpriced_mmbtu
+        FROM deliveries
+        WHERE {_IN_SCOPE}
+        GROUP BY fuel
+        """,
+        _bridge_params(year, state, fuel),
+    )
+    sales = read_sql(
+        engine,
+        """
+        SELECT COALESCE(SUM(sales_revenue), 0)::float8 AS revenue,
+               COALESCE(SUM(sales_revenue) FILTER (WHERE service_type <> 'bundled'), 0)::float8
+                   AS left_out
+        FROM retail_sales
+        WHERE sales_revenue > 0
+          AND report_year BETWEEN COALESCE(CAST(:year AS integer), :first)
+                              AND COALESCE(CAST(:year AS integer), :last)
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+        """,
+        {"year": year, "state": state, "first": FIRST_YEAR, "last": LAST_FULL_YEAR},
+    ).iloc[0]
+
+    rows = []
+    for key in fuels:
+        of_fuel = deliveries[deliveries["fuel"] == key]
+        unpriced = of_fuel["unpriced_mmbtu"].sum()
+        rows.append(_limitation(
+            f"unpriced_{key}", f"{FUEL_LABELS[key]}: energy with no cost reported",
+            total=of_fuel["mmbtu"].sum(), part=unpriced, mmbtu=unpriced, screens=[1, 2, 3, 4, 5, 6],
+        ))
+    unattributed = deliveries["unattributed_mmbtu"].sum()
+    # Deliveries with none priced have an unknown spend, which is not $0.
+    none_priced = (deliveries["unattributed_deliveries"].sum() > 0
+                   and deliveries["unattributed_priced_deliveries"].sum() == 0)
+    rows.append(_limitation(
+        "unattributed", "Unattributed supplier (spot gas)",
+        total=deliveries["mmbtu"].sum(), part=unattributed, mmbtu=unattributed,
+        amount=None if none_priced else deliveries["unattributed_spend"].sum(),
+        unpriced_mmbtu=deliveries["unattributed_unpriced_mmbtu"].sum(),
+        note=f"spend {CANNOT_BE_KNOWN}" if none_priced else "",
+        screens=[3, 6],
+    ))
+    # Customer sales are not split by fuel, so a fuel filter leaves nothing to measure.
+    rows.append(_limitation(
+        "customer_revenue", "Customer revenue left out of customer prices",
+        total=0 if fuel else sales["revenue"], part=sales["left_out"],
+        amount=sales["left_out"], screens=[5],
+    ))
+    return pd.DataFrame(rows)
+
+
+# --- Screen 2: missing data by year (Issue #31, G4) -------------------------
+
+
+def unpriced_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
+                     end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
+    """G4 by year: energy bought with no cost reported, for each trend year.
+
+    Columns: year, mmbtu (M2, all deliveries), unpriced_mmbtu (MMBtu with no
+    cost reported), unpriced_share (unpriced_mmbtu / mmbtu, a fraction). One
+    row per year, ordered by year. Trend years run 2015-2024 only. `state`
+    limits it to one state.
+    """
+    return read_sql(
+        engine,
+        f"""
+        SELECT {_YEAR} AS year, SUM({MMBTU})::float8 AS mmbtu,
+               COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)::float8
+                 AS unpriced_mmbtu,
+               (COALESCE(SUM({MMBTU}) FILTER (WHERE total_fuel_cost IS NULL), 0)
+                 / NULLIF(SUM({MMBTU}), 0))::float8 AS unpriced_share
+        FROM fuel_receipt
+        WHERE {_TREND_YEARS_AND_STATE}
+        GROUP BY 1 ORDER BY 1
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )

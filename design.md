@@ -86,7 +86,7 @@ Start year  [2015 v]        | price rose 3 cents since 2015, all from the shift 
 End year    [2024 v]        |
   (2015–2024 only)          | [Gas 67.9% vs 41.1%] [Coal 31.8% vs 57.9%] [Blended $2.699 vs $2.669]
 State       [All    v]      | [Gas leads coal in 33 states vs 19]
-Fuel        [All    v]      |
+                            |
                             | Gas has led coal every year since 2018 (50.7% vs 48.5%)
                             |   Q4 · line of fuel share by year · table: gas leads in 33 states
                             |        (19 in 2015)
