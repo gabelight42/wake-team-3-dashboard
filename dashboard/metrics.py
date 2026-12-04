@@ -775,3 +775,63 @@ def top5_share_by_fuel(
         ORDER BY fuel
     """
     return read_sql(engine, sql, _filter_params(year, state, None))
+
+
+# --- Same months, same plants (M20) -----------------------------------------
+
+
+def same_months_tiles(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+    same_plants: bool = True,
+) -> pd.DataFrame:
+    """M20 tiles: M1–M3 for January–November of `base_year` and `year`, as one row.
+
+    With `same_plants`, only plants with a delivery in January–November of
+    both years (within the state / fuel selection) count; without it, every
+    plant counts.
+
+    Columns: base_plants, plants (plants counted in each year), base_spend,
+    spend ($, M1), spend_change, base_mmbtu, mmbtu (M2), mmbtu_change,
+    base_cost_per_mmbtu, cost_per_mmbtu (M3), cost_change (changes are
+    fractions of the base-year figure) and note ("plants differ between
+    years" when `same_plants` is off, otherwise "").
+    """
+    raise NotImplementedError("Issue #29")
+
+
+def same_months_plants(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 plant list: one row per plant with a January–November delivery in either year.
+
+    Columns: plant_id, plant_name, state, status ("included" = both years,
+    "not_yet_reported" = `base_year` only, "new" = `year` only), base_spend,
+    base_mmbtu, spend and mmbtu (that plant's January–November M1 and M2;
+    mmbtu is 0 in a year it did not report).
+    """
+    raise NotImplementedError("Issue #29")
+
+
+def same_months_left_out(
+    engine: sqlalchemy.Engine,
+    year: int,
+    base_year: int,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M20 summary of the plants left out of the comparison, as one row.
+
+    Columns: left_out_plants (reported in January–November of `base_year`,
+    not of `year`), left_out_energy_share (their fraction of all
+    `base_year` January–November M2), left_out_spend (their `base_year`
+    January–November M1) and new_plants (reported only in `year`).
+    """
+    raise NotImplementedError("Issue #29")
