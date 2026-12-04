@@ -119,11 +119,38 @@ def table(rows: dict) -> None:
 # ---------------------------------------------------------------- Screen 1
 
 
+def no_cost_reported(tiles: pd.Series, words: str) -> None:
+    """Screen 1 for a selection where energy was bought but no cost was reported.
+
+    Spend, prices and rankings need costs, so the page says so plainly and
+    shows only what is known: the energy bought.
+    """
+    energy = charts.exact(tiles["mmbtu"], "count", "B" if tiles["mmbtu"] >= 1e9 else "M")
+    charts.takeaway(f"No cost was reported for {words}, so spend and prices can't be shown")
+    charts.kpi_row([
+        {"label": "Energy bought (MMBtu)", "value": tiles["mmbtu"], "kind": "count"},
+        {"label": "Energy with no cost reported", "value": tiles["unpriced_share"],
+         "kind": "percent"},
+    ])
+    charts.missing_data(
+        f"{energy} MMBtu ({charts.fmt(tiles['unpriced_share'], 'percent')}) of energy bought "
+        "has no cost reported, so this selection has no spend, prices or rankings."
+    )
+    charts.change_box(
+        f"ask the plants behind these {energy} MMBtu to report their fuel costs; "
+        "until they do, this spend is invisible to price reviews."
+    )
+
+
+
 def screen_money() -> None:
     year, state, fuel, words = year_state_fuel("s1")
     tiles = load_spend_tiles(year, state, fuel).iloc[0]
     if pd.isna(tiles["mmbtu"]):
         charts.nothing_to_show()
+        return
+    if pd.isna(tiles["spend"]):
+        no_cost_reported(tiles, words)
         return
     by_fuel = load_spend_by_fuel(year, state, fuel).fillna(
         {"spend": 0, "spend_share": 0, "mmbtu": 0, "energy_share": 0})
@@ -166,6 +193,10 @@ def screen_money() -> None:
         {"label": "Energy with no cost reported", "value": tiles["unpriced_share"],
          "kind": "percent", "delta": change("unpriced_share"), "versus": versus},
     ])
+    if year == 2025:
+        st.caption("2025 is partial (Jan–Nov), so the tiles show no change against 2024; "
+                   "the like-for-like comparison comes with the \"Same months, same plants\" "
+                   "switch.")
     st.caption(charts.safe(
         f"Exact figures, {words}: spend {charts.exact(tiles['spend'], 'money', 'B')}; "
         f"energy bought {charts.exact(tiles['mmbtu'], 'count', 'B')} MMBtu; cost "
