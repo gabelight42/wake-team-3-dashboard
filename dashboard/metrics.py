@@ -329,3 +329,35 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+def customer_price(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                   customer_class: str | None = None,
+                   national: bool = False) -> pd.DataFrame:
+    """M10: average customer electricity price ($/MWh), by state and year.
+
+    Sum of `sales_revenue` / sum of `sales_mwh` in `retail_sales`, bundled
+    service only, over rows where both are above zero. `customer_class`
+    (residential, commercial, industrial) limits it to one class; None means
+    all classes combined. `national` gives one row per year for all states
+    together instead of one row per state and year.
+    Columns: state (left out when national), year, revenue, mwh, price.
+    """
+    raise NotImplementedError("Issue #25")
+
+
+def indexed_change(engine: sqlalchemy.Engine, start_year: int, end_year: int,
+                   customer_class: str | None = None,
+                   national: bool = False) -> pd.DataFrame:
+    """M15: fuel cost and customer price as an index (start year = 100).
+
+    For each state and year: fuel cost is M3 over all fuels (priced cost /
+    priced MMBtu) and customer price is M10; each is divided by its own
+    start-year value and multiplied by 100. Only states with both measures
+    in every year from start_year to end_year are included.
+    `customer_class` applies to customer price only. `national` gives one
+    row per year for all states together.
+    Columns: state (left out when national), year, fuel_cost ($/MMBtu),
+    customer_price ($/MWh), fuel_index, price_index.
+    """
+    raise NotImplementedError("Issue #25")
