@@ -554,6 +554,10 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
 # --- Screen 3: Suppliers, share and top-5 share (Issue #19, M7) -------------
 # "Various (natural gas spot purchases only)" is Unattributed: it is left out
 # of every ranking and denominator and reported on its own line (AC-24).
+UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
+NAMED_SUPPLIER = f"""
+    supplier_name IS NOT NULL AND LOWER(supplier_name) <> '{UNATTRIBUTED_NAME}'
+"""
 
 
 def supplier_share(
@@ -570,7 +574,31 @@ def supplier_share(
     supplier, mmbtu (M2 basis) and share (fraction of named MMBtu). The top-5
     headline is the sum of the first five shares.
     """
-    raise NotImplementedError("Issue #19")
+    sql = f"""
+        WITH spellings AS (
+            SELECT REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER}
+            GROUP BY 1, 2
+        ),
+        by_supplier AS (
+            -- One row per supplier: total energy, shown under its most-delivered spelling.
+            SELECT key,
+                   SUM(mmbtu) AS mmbtu,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY key
+        )
+        SELECT ROW_NUMBER() OVER (ORDER BY mmbtu DESC, key)::int AS rank,
+               INITCAP(spelling) AS supplier,
+               mmbtu::float8 AS mmbtu,
+               (mmbtu / NULLIF(SUM(mmbtu) OVER (), 0))::float8 AS share
+        FROM by_supplier
+        ORDER BY rank
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
 def unattributed_energy(
@@ -585,7 +613,24 @@ def unattributed_energy(
     named_mmbtu (the ranking's denominator), total_mmbtu (all deliveries)
     and unattributed_share (unattributed_mmbtu ÷ total_mmbtu, a fraction).
     """
-    raise NotImplementedError("Issue #19")
+    sql = f"""
+        WITH totals AS (
+            -- COALESCE: with no spot gas in the filter (e.g. coal) this is 0, not blank.
+            SELECT COALESCE(SUM(CASE WHEN LOWER(supplier_name) = '{UNATTRIBUTED_NAME}'
+                                     THEN {MMBTU} END), 0) AS unattributed_mmbtu,
+                   COALESCE(SUM(CASE WHEN {NAMED_SUPPLIER} THEN {MMBTU} END), 0) AS named_mmbtu,
+                   COALESCE(SUM({MMBTU}), 0) AS total_mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+        )
+        SELECT 'Unattributed spot gas' AS label,
+               unattributed_mmbtu::float8 AS unattributed_mmbtu,
+               named_mmbtu::float8 AS named_mmbtu,
+               total_mmbtu::float8 AS total_mmbtu,
+               (unattributed_mmbtu / NULLIF(total_mmbtu, 0))::float8 AS unattributed_share
+        FROM totals
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
 
 
 def top5_share_by_fuel(
@@ -599,4 +644,25 @@ def top5_share_by_fuel(
     named MMBtu; 1.0 when a fuel has five suppliers or fewer) and
     n_suppliers (named suppliers of that fuel). Unattributed is left out.
     """
-    raise NotImplementedError("Issue #19")
+    sql = f"""
+        WITH by_supplier AS (
+            SELECT fuel_group_code AS fuel,
+                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS key,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2
+        ),
+        ranked AS (
+            SELECT fuel, mmbtu,
+                   ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC, key) AS rank
+            FROM by_supplier
+        )
+        SELECT fuel,
+               (SUM(mmbtu) FILTER (WHERE rank <= 5) / NULLIF(SUM(mmbtu), 0))::float8 AS top5_share,
+               COUNT(*)::int AS n_suppliers
+        FROM ranked
+        GROUP BY fuel
+        ORDER BY fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, None))
