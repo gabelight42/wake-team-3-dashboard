@@ -40,6 +40,16 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
 # Energy in one delivery (MMBtu): physical units × heat content per unit.
 MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
 
+# Supplier: `supplier_name` lowercased with spacing and punctuation removed,
+# so "J.P. Morgan" and "jp morgan" count as one supplier (M7, M8).
+SUPPLIER_KEY = "REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g')"
+
+# Unattributed spot gas: one catch-all name, never ranked as a supplier.
+UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
+NAMED_SUPPLIER = f"""
+    supplier_name IS NOT NULL AND LOWER(supplier_name) <> '{UNATTRIBUTED_NAME}'
+"""
+
 # The year / state / fuel filters; a filter left as None matches every row.
 FILTERS = """
     (CAST(:year AS integer) IS NULL OR EXTRACT(YEAR FROM report_date) = :year)
@@ -296,16 +306,15 @@ def supplier_concentration(engine: sqlalchemy.Engine, start_year: int, end_year:
     """
     return read_sql(
         engine,
-        """
+        f"""
         WITH named AS (
             SELECT EXTRACT(YEAR FROM report_date)::int AS year,
                    fuel_group_code AS fuel,
-                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS supplier,
-                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+                   {SUPPLIER_KEY} AS supplier,
+                   SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
             WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
-              AND fuel_group_code IS NOT NULL AND supplier_name IS NOT NULL
-              AND LOWER(supplier_name) <> 'various (natural gas spot purchases only)'
+              AND fuel_group_code IS NOT NULL AND {NAMED_SUPPLIER}
               AND (CAST(:state AS text) IS NULL OR state = :state)
             GROUP BY 1, 2, 3
         )
@@ -554,10 +563,6 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
 # --- Screen 3: Suppliers, share and top-5 share (Issue #19, M7) -------------
 # "Various (natural gas spot purchases only)" is Unattributed: it is left out
 # of every ranking and denominator and reported on its own line (AC-24).
-UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
-NAMED_SUPPLIER = f"""
-    supplier_name IS NOT NULL AND LOWER(supplier_name) <> '{UNATTRIBUTED_NAME}'
-"""
 
 
 def supplier_share(
@@ -576,7 +581,7 @@ def supplier_share(
     """
     sql = f"""
         WITH spellings AS (
-            SELECT REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS key,
+            SELECT {SUPPLIER_KEY} AS key,
                    supplier_name,
                    SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
@@ -647,7 +652,7 @@ def top5_share_by_fuel(
     sql = f"""
         WITH by_supplier AS (
             SELECT fuel_group_code AS fuel,
-                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS key,
+                   {SUPPLIER_KEY} AS key,
                    SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
             WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
