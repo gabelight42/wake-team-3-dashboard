@@ -123,7 +123,8 @@ def _state_years(start=2015, end=2024):
     return f"""
         WITH f AS (
             SELECT state, EXTRACT(YEAR FROM report_date)::int AS year,
-                   SUM(total_fuel_cost) / SUM(fuel_received_units * fuel_mmbtu_per_unit) AS fuel
+                   SUM(total_fuel_cost)
+                       / NULLIF(SUM(fuel_received_units * fuel_mmbtu_per_unit), 0) AS fuel
             FROM fuel_receipt
             WHERE total_fuel_cost IS NOT NULL AND fuel_group_code IS NOT NULL
               AND state IS NOT NULL
@@ -139,14 +140,15 @@ def _state_years(start=2015, end=2024):
             GROUP BY 1, 2
         ), j AS (
             SELECT state, year, fuel, price FROM f JOIN p USING (state, year)
+            WHERE fuel IS NOT NULL
         ), k AS (
             SELECT j.* FROM j
             JOIN (SELECT state FROM j GROUP BY state HAVING COUNT(*) = {end - start + 1}) c
               USING (state)
         ), d AS (
             SELECT state, year,
-                   fuel / LAG(fuel) OVER w - 1 AS df,
-                   price / LAG(price) OVER w - 1 AS dp
+                   fuel / NULLIF(LAG(fuel) OVER w, 0) - 1 AS df,
+                   price / NULLIF(LAG(price) OVER w, 0) - 1 AS dp
             FROM k WINDOW w AS (PARTITION BY state ORDER BY year)
         )
     """
@@ -159,8 +161,8 @@ def test_ac32_middle_state_2024_index_reconciles_to_independent_sql(engine):
     """The 104.2 and 121.4 equal a median taken in SQL over a 2015-to-2024 self-join."""
     want = read_sql(engine, _state_years() + """
         SELECT COUNT(*) AS states,
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY a.fuel / b.fuel * 100)::float8 AS fuel,
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY a.price / b.price * 100)::float8 AS price
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY a.fuel / NULLIF(b.fuel, 0) * 100)::float8 AS fuel,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY a.price / NULLIF(b.price, 0) * 100)::float8 AS price
         FROM k a JOIN k b ON a.state = b.state AND a.year = 2024 AND b.year = 2015
     """).iloc[0]
     at = open_screen()
