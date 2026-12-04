@@ -549,3 +549,54 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+# --- Screen 3: Suppliers, share and top-5 share (Issue #19, M7) -------------
+# "Various (natural gas spot purchases only)" is Unattributed: it is left out
+# of every ranking and denominator and reported on its own line (AC-24).
+
+
+def supplier_share(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7: each named supplier's share of named energy, largest first.
+
+    Suppliers are matched ignoring case, spacing and punctuation (as in M8);
+    `supplier` is the most-delivered spelling in title case, e.g. "Peabody
+    Coal Sales". Unattributed is left out. Columns: rank (1 = largest),
+    supplier, mmbtu (M2 basis) and share (fraction of named MMBtu). The top-5
+    headline is the sum of the first five shares.
+    """
+    raise NotImplementedError("Issue #19")
+
+
+def unattributed_energy(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7's separate line: Unattributed energy against all energy, one row.
+
+    Columns: label ("Unattributed spot gas"), unattributed_mmbtu,
+    named_mmbtu (the ranking's denominator), total_mmbtu (all deliveries)
+    and unattributed_share (unattributed_mmbtu ÷ total_mmbtu, a fraction).
+    """
+    raise NotImplementedError("Issue #19")
+
+
+def top5_share_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+) -> pd.DataFrame:
+    """M7 by fuel: the five largest named suppliers' share of each fuel.
+
+    Columns: fuel (`fuel_group_code`), top5_share (fraction of that fuel's
+    named MMBtu; 1.0 when a fuel has five suppliers or fewer) and
+    n_suppliers (named suppliers of that fuel). Unattributed is left out.
+    """
+    raise NotImplementedError("Issue #19")
