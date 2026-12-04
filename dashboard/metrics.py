@@ -331,6 +331,23 @@ def price_swing(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     )
 
 
+# M13: trend years run 2015-2024 only (AC-16); 2025 is a part year.
+TREND_FIRST, TREND_LAST = 2015, 2024
+
+
+
+def _energy_by_fuel(key: str) -> str:
+    """SELECT of M2 (energy bought) per `key` and fuel; the caller adds WHERE and GROUP BY 1, 2.
+
+    Deliveries with no fuel group count as "unclassified" so shares add to 1.
+    """
+    return f"""
+            SELECT {key} AS key,
+                   COALESCE(fuel_group_code, 'unclassified') AS fuel,
+                   SUM(fuel_received_units * fuel_mmbtu_per_unit)::float8 AS mmbtu
+            FROM fuel_receipt"""
+
+
 def fuel_share_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
                        end_year: int = 2024, state: str | None = None) -> pd.DataFrame:
     """M13 trend: each fuel's share of energy bought (M2), by year.
@@ -342,7 +359,21 @@ def fuel_share_by_year(engine: sqlalchemy.Engine, start_year: int = 2015,
     2015-2024 only: years outside that range are never returned. `state`
     limits it to one state.
     """
-    raise NotImplementedError("Issue #17")
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('EXTRACT(YEAR FROM report_date)::int')}
+            WHERE EXTRACT(YEAR FROM report_date)
+                  BETWEEN GREATEST(:a, {TREND_FIRST}) AND LEAST(:b, {TREND_LAST})
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+            GROUP BY 1, 2
+        )
+        SELECT key AS year, fuel, mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (PARTITION BY key), 0) AS share
+        FROM f ORDER BY year, fuel
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
 
 
 def fuel_share_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
@@ -353,7 +384,19 @@ def fuel_share_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
     (no-group deliveries are fuel "unclassified"), so each state's shares add
     up to 1.
     """
-    raise NotImplementedError("Issue #17")
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('state')}
+            WHERE EXTRACT(YEAR FROM report_date) = :y
+            GROUP BY 1, 2
+        )
+        SELECT key AS state, fuel, mmbtu,
+               mmbtu / NULLIF(SUM(mmbtu) OVER (PARTITION BY key), 0) AS share
+        FROM f ORDER BY state, fuel
+        """,
+        {"y": year},
+    )
 
 
 def gas_coal_lead_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
@@ -363,7 +406,26 @@ def gas_coal_lead_by_state(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame
     coal_leads, neither (gas and coal energy equal, including states that
     buy neither). The three counts add up to `states`.
     """
-    raise NotImplementedError("Issue #17")
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('state')}
+            WHERE EXTRACT(YEAR FROM report_date) = :y
+            GROUP BY 1, 2
+        ), s AS (
+            SELECT key,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'natural_gas'), 0) AS gas,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'coal'), 0) AS coal
+            FROM f GROUP BY key
+        )
+        SELECT COUNT(*)::int AS states,
+               COUNT(*) FILTER (WHERE gas > coal)::int AS gas_leads,
+               COUNT(*) FILTER (WHERE coal > gas)::int AS coal_leads,
+               COUNT(*) FILTER (WHERE gas = coal)::int AS neither
+        FROM s
+        """,
+        {"y": year},
+    )
 
 
 def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
@@ -376,4 +438,32 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
     gas ahead from the start): no rows. Range 2015-2024 only, as in
     fuel_share_by_year.
     """
-    raise NotImplementedError("Issue #17")
+    return read_sql(
+        engine,
+        f"""
+        WITH f AS ({_energy_by_fuel('EXTRACT(YEAR FROM report_date)::int')}
+            WHERE EXTRACT(YEAR FROM report_date)
+                  BETWEEN GREATEST(:a, {TREND_FIRST}) AND LEAST(:b, {TREND_LAST})
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+            GROUP BY 1, 2
+        ), y AS (
+            SELECT key AS year,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'natural_gas'), 0)
+                     / NULLIF(SUM(mmbtu), 0) AS gas_share,
+                   COALESCE(SUM(mmbtu) FILTER (WHERE fuel = 'coal'), 0)
+                     / NULLIF(SUM(mmbtu), 0) AS coal_share
+            FROM f GROUP BY key
+        ), r AS (
+            -- ahead_since: gas is ahead in this year and every later year
+            SELECT *, BOOL_AND(gas_share > coal_share)
+                        OVER (ORDER BY year DESC ROWS UNBOUNDED PRECEDING) AS ahead_since,
+                      MIN(year) OVER () AS first_year
+            FROM y
+        )
+        SELECT year, gas_share, coal_share
+        FROM r
+        WHERE ahead_since AND year > first_year  -- ahead from the start is no crossover
+        ORDER BY year LIMIT 1
+        """,
+        {"a": start_year, "b": end_year, "state": state},
+    )
