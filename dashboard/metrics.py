@@ -48,6 +48,13 @@ FILTERS = """
 """
 
 
+def states(engine: sqlalchemy.Engine) -> pd.DataFrame:
+    """The states with deliveries, for the State filter. Column: state."""
+    return read_sql(engine, """
+        SELECT DISTINCT state FROM fuel_receipt WHERE state IS NOT NULL ORDER BY state
+    """)
+
+
 def _filter_params(year, state, fuel) -> dict:
     return {"year": year, "state": state, "fuel": fuel}
 
@@ -220,11 +227,13 @@ def price_mix_effect(engine: sqlalchemy.Engine, start_year: int, end_year: int,
     return pd.concat([out, pd.DataFrame([total])], ignore_index=True)[cols]
 
 
-def state_fuel_ranking(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+def state_fuel_ranking(engine: sqlalchemy.Engine, year: int, state: str | None = None,
+                       fuel: str | None = None) -> pd.DataFrame:
     """M11: every state-and-fuel combination ranked by spend (priced deliveries).
 
-    Columns: state, fuel, spend (dollars), share (0-1 of total spend that year),
-    cumulative_share (running total of share, biggest first).
+    Columns: state, fuel, spend (dollars), share (0-1 of total spend that year
+    within the state and fuel chosen), cumulative_share (running total of
+    share, biggest first). A filter left as None matches every row.
     """
     return read_sql(
         engine,
@@ -235,6 +244,8 @@ def state_fuel_ranking(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
             WHERE EXTRACT(YEAR FROM report_date) = :year
               AND total_fuel_cost IS NOT NULL
               AND state IS NOT NULL AND fuel_group_code IS NOT NULL
+              AND (CAST(:state AS text) IS NULL OR state = :state)
+              AND (CAST(:fuel AS text) IS NULL OR fuel_group_code = :fuel)
             GROUP BY state, fuel_group_code
         )
         SELECT state, fuel, spend::float8 AS spend,
@@ -244,17 +255,19 @@ def state_fuel_ranking(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
         FROM combo
         ORDER BY spend DESC, state, fuel
         """,
-        {"year": year},
+        {"year": year, "state": state, "fuel": fuel},
     )
 
 
-def above_going_rate(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
+def above_going_rate(engine: sqlalchemy.Engine, year: int, state: str | None = None,
+                     fuel: str | None = None) -> pd.DataFrame:
     """M12: where a state pays more than the going rate for a fuel.
 
     One row per state-and-fuel combination whose cost per MMBtu is above the
     volume-weighted price of that fuel across all states that year.
     Columns: state, fuel, price, going_rate, priced_mmbtu, above_amount
-    (dollars), biggest first. Only positive gaps count.
+    (dollars), biggest first. Only positive gaps count. The state and fuel
+    filters pick rows after the going rate is set, so it stays national.
     """
     return read_sql(
         engine,
@@ -279,9 +292,11 @@ def above_going_rate(engine: sqlalchemy.Engine, year: int) -> pd.DataFrame:
                ((price - going_rate) * mmbtu)::float8 AS above_amount
         FROM rated
         WHERE price > going_rate
+          AND (CAST(:state AS text) IS NULL OR state = :state)
+          AND (CAST(:fuel AS text) IS NULL OR fuel = :fuel)
         ORDER BY above_amount DESC, state, fuel
         """,
-        {"year": year},
+        {"year": year, "state": state, "fuel": fuel},
     )
 
 

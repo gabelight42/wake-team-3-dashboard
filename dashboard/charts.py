@@ -55,6 +55,18 @@ def fmt(value, kind: str) -> str:
     return _short(value, kind) or _PY[_kind(kind, value)].format(value)
 
 
+def exact(value, kind: str, unit: str) -> str:
+    """A figure at the precision spec.md checks, for captions and tables.
+
+    unit "B": billions to three decimals ($53.889B, 20.891B); "M": millions
+    to one decimal ($5,479.3M); "": three decimals ($2.699 per MMBtu).
+    """
+    div, places = {"B": (1e9, 3), "M": (1e6, 1), "": (1, 3)}[unit]
+    dollar = "$" if kind == "money" else ""
+    sign = "-" if float(value) < 0 else ""
+    return f"{sign}{dollar}{abs(float(value)) / div:,.{places}f}{unit}"
+
+
 def safe(text: str) -> str:
     """Text with its dollar signs kept as dollars: Streamlit reads a pair of $ as math."""
     return text.replace("$", r"\$")
@@ -184,6 +196,16 @@ def trend_line(
 def show(fig: go.Figure) -> None:
     """Put a chart on the page, full width, without the toolbar."""
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+
+def missing_data(text: str) -> None:
+    """The missing-data line that sits above the change box on every screen."""
+    st.caption(safe(f"Missing data: {text}"))
+
+
+def change_box(text: str) -> None:
+    """The box that ends every screen: what we'd change, citing a figure shown above."""
+    st.info(safe(f"**What we'd change & why:** {text}"))
 
 
 def nothing_to_show(what: str = "these filters") -> None:
