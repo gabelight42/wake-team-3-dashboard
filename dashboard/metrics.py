@@ -40,6 +40,28 @@ def about(engine: sqlalchemy.Engine) -> pd.DataFrame:
 # Energy in one delivery (MMBtu): physical units × heat content per unit.
 MMBTU = "fuel_received_units * fuel_mmbtu_per_unit"
 
+# Supplier: `supplier_name` lowercased with spacing and punctuation removed,
+# so "J.P. Morgan" and "jp morgan" count as one supplier (M7, M8).
+SUPPLIER_KEY = "REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g')"
+
+# Abbreviations that title case would spell wrongly ("Gunvor Usa Llc").
+NAME_ABBREVIATIONS = ("LLC", "LP", "LLP", "INC", "USA", "BP")
+
+
+def _display_name(column: str) -> str:
+    """SQL for a supplier name in title case, abbreviations in capitals."""
+    sql = f"INITCAP({column})"
+    for abbr in NAME_ABBREVIATIONS:
+        sql = f"REGEXP_REPLACE({sql}, '\\m{abbr.title()}\\M', '{abbr}', 'g')"
+    return sql
+
+
+# Unattributed spot gas: one catch-all name, never ranked as a supplier.
+UNATTRIBUTED_NAME = "various (natural gas spot purchases only)"
+NAMED_SUPPLIER = f"""
+    supplier_name IS NOT NULL AND LOWER(supplier_name) <> '{UNATTRIBUTED_NAME}'
+"""
+
 # The year / state / fuel filters; a filter left as None matches every row.
 FILTERS = """
     (CAST(:year AS integer) IS NULL OR EXTRACT(YEAR FROM report_date) = :year)
@@ -296,16 +318,15 @@ def supplier_concentration(engine: sqlalchemy.Engine, start_year: int, end_year:
     """
     return read_sql(
         engine,
-        """
+        f"""
         WITH named AS (
             SELECT EXTRACT(YEAR FROM report_date)::int AS year,
                    fuel_group_code AS fuel,
-                   REGEXP_REPLACE(LOWER(supplier_name), '[^a-z0-9]', '', 'g') AS supplier,
-                   SUM(fuel_received_units * fuel_mmbtu_per_unit) AS mmbtu
+                   {SUPPLIER_KEY} AS supplier,
+                   SUM({MMBTU}) AS mmbtu
             FROM fuel_receipt
             WHERE EXTRACT(YEAR FROM report_date) BETWEEN :a AND :b
-              AND fuel_group_code IS NOT NULL AND supplier_name IS NOT NULL
-              AND LOWER(supplier_name) <> 'various (natural gas spot purchases only)'
+              AND fuel_group_code IS NOT NULL AND {NAMED_SUPPLIER}
               AND (CAST(:state AS text) IS NULL OR state = :state)
             GROUP BY 1, 2, 3
         )
@@ -641,3 +662,116 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
+
+
+# --- Screen 3: Suppliers, share and top-5 share (Issue #19, M7) -------------
+# "Various (natural gas spot purchases only)" is Unattributed: it is left out
+# of every ranking and denominator and reported on its own line (AC-24).
+
+
+def supplier_share(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7: each named supplier's share of named energy, largest first.
+
+    Suppliers are matched ignoring case, spacing and punctuation (as in M8);
+    `supplier` is the most-delivered spelling in title case, e.g. "Peabody
+    Coal Sales". Unattributed is left out. Columns: rank (1 = largest),
+    supplier, mmbtu (M2 basis) and share (fraction of named MMBtu). The top-5
+    headline is the sum of the first five shares.
+    """
+    sql = f"""
+        WITH spellings AS (
+            SELECT {SUPPLIER_KEY} AS key,
+                   supplier_name,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER}
+            GROUP BY 1, 2
+        ),
+        by_supplier AS (
+            -- One row per supplier: total energy, shown under its most-delivered spelling.
+            SELECT key,
+                   SUM(mmbtu) AS mmbtu,
+                   (ARRAY_AGG(supplier_name ORDER BY mmbtu DESC, supplier_name))[1] AS spelling
+            FROM spellings
+            GROUP BY key
+        )
+        SELECT ROW_NUMBER() OVER (ORDER BY mmbtu DESC, key)::int AS rank,
+               {_display_name('spelling')} AS supplier,
+               mmbtu::float8 AS mmbtu,
+               (mmbtu / NULLIF(SUM(mmbtu) OVER (), 0))::float8 AS share
+        FROM by_supplier
+        ORDER BY rank
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def unattributed_energy(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+    fuel: str | None = None,
+) -> pd.DataFrame:
+    """M7's separate line: Unattributed energy against all energy, one row.
+
+    Columns: label ("Unattributed spot gas"), unattributed_mmbtu,
+    named_mmbtu (the ranking's denominator), total_mmbtu (all deliveries)
+    and unattributed_share (unattributed_mmbtu ÷ total_mmbtu, a fraction).
+    """
+    sql = f"""
+        WITH totals AS (
+            -- COALESCE: with no spot gas in the filter (e.g. coal) this is 0, not blank.
+            SELECT COALESCE(SUM(CASE WHEN LOWER(supplier_name) = '{UNATTRIBUTED_NAME}'
+                                     THEN {MMBTU} END), 0) AS unattributed_mmbtu,
+                   COALESCE(SUM(CASE WHEN {NAMED_SUPPLIER} THEN {MMBTU} END), 0) AS named_mmbtu,
+                   COALESCE(SUM({MMBTU}), 0) AS total_mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS}
+        )
+        SELECT 'Unattributed spot gas' AS label,
+               unattributed_mmbtu::float8 AS unattributed_mmbtu,
+               named_mmbtu::float8 AS named_mmbtu,
+               total_mmbtu::float8 AS total_mmbtu,
+               (unattributed_mmbtu / NULLIF(total_mmbtu, 0))::float8 AS unattributed_share
+        FROM totals
+    """
+    return read_sql(engine, sql, _filter_params(year, state, fuel))
+
+
+def top5_share_by_fuel(
+    engine: sqlalchemy.Engine,
+    year: int | None = None,
+    state: str | None = None,
+) -> pd.DataFrame:
+    """M7 by fuel: the five largest named suppliers' share of each fuel.
+
+    Columns: fuel (`fuel_group_code`), top5_share (fraction of that fuel's
+    named MMBtu; 1.0 when a fuel has five suppliers or fewer) and
+    n_suppliers (named suppliers of that fuel). Unattributed is left out.
+    """
+    sql = f"""
+        WITH by_supplier AS (
+            SELECT fuel_group_code AS fuel,
+                   {SUPPLIER_KEY} AS key,
+                   SUM({MMBTU}) AS mmbtu
+            FROM fuel_receipt
+            WHERE {FILTERS} AND {NAMED_SUPPLIER} AND fuel_group_code IS NOT NULL
+            GROUP BY 1, 2
+        ),
+        ranked AS (
+            SELECT fuel, mmbtu,
+                   ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC, key) AS rank
+            FROM by_supplier
+        )
+        SELECT fuel,
+               (SUM(mmbtu) FILTER (WHERE rank <= 5) / NULLIF(SUM(mmbtu), 0))::float8 AS top5_share,
+               COUNT(*)::int AS n_suppliers
+        FROM ranked
+        GROUP BY fuel
+        ORDER BY fuel
+    """
+    return read_sql(engine, sql, _filter_params(year, state, None))
