@@ -813,7 +813,7 @@ def supply_at_risk(
             GROUP BY fuel, key
         ),
         ranked AS (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC, key) AS rank
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank
             FROM by_supplier
         )
         SELECT fuel,
@@ -862,7 +862,7 @@ def single_supplier_plants(
         ),
         ranked AS (
             SELECT *,
-                   ROW_NUMBER() OVER (PARTITION BY plant_id, fuel ORDER BY mmbtu DESC, key) AS rank,
+                   ROW_NUMBER() OVER (PARTITION BY plant_id, fuel ORDER BY mmbtu DESC NULLS LAST, key) AS rank,
                    SUM(mmbtu) OVER (PARTITION BY plant_id, fuel) AS named_mmbtu
             FROM by_supplier
         )
