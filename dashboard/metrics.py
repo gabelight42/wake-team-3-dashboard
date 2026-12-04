@@ -804,9 +804,11 @@ _SAME_MONTHS_PLANTS = f"""
                COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_base), 0) AS base_spend,
                COALESCE(SUM(mmbtu) FILTER (WHERE is_base), 0) AS base_mmbtu,
                COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_base), 0) AS base_priced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_base AND total_fuel_cost IS NULL), 0) AS base_unpriced_mmbtu,
                COALESCE(SUM(total_fuel_cost) FILTER (WHERE is_year), 0) AS spend,
                COALESCE(SUM(mmbtu) FILTER (WHERE is_year), 0) AS mmbtu,
-               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_year), 0) AS priced_mmbtu
+               COALESCE(SUM(priced_mmbtu) FILTER (WHERE is_year), 0) AS priced_mmbtu,
+               COALESCE(SUM(mmbtu) FILTER (WHERE is_year AND total_fuel_cost IS NULL), 0) AS unpriced_mmbtu
         FROM deliveries
         GROUP BY plant_id
     )
@@ -834,7 +836,9 @@ def same_months_tiles(
     Columns: base_plants, plants (plants counted in each year), base_spend,
     spend ($, M1), spend_change, base_mmbtu, mmbtu (M2), mmbtu_change,
     base_cost_per_mmbtu, cost_per_mmbtu (M3), cost_change (changes are
-    fractions of the base-year figure) and note ("plants differ between
+    fractions of the base-year figure), base_unpriced_mmbtu,
+    base_unpriced_share, unpriced_mmbtu, unpriced_share (energy with no cost
+    reported, and its fraction of M2; G4) and note ("plants differ between
     years" when `same_plants` is off, otherwise "").
     """
     sql = f"""
@@ -845,7 +849,9 @@ def same_months_tiles(
                    SUM(base_spend) AS base_spend, SUM(spend) AS spend,
                    SUM(base_mmbtu) AS base_mmbtu, SUM(mmbtu) AS mmbtu,
                    SUM(base_spend) / NULLIF(SUM(base_priced_mmbtu), 0) AS base_cost_per_mmbtu,
-                   SUM(spend) / NULLIF(SUM(priced_mmbtu), 0) AS cost_per_mmbtu
+                   SUM(spend) / NULLIF(SUM(priced_mmbtu), 0) AS cost_per_mmbtu,
+                   SUM(base_unpriced_mmbtu) AS base_unpriced_mmbtu,
+                   SUM(unpriced_mmbtu) AS unpriced_mmbtu
             FROM by_plant
             WHERE NOT :same_plants OR (in_base AND in_year)
         )
@@ -854,6 +860,8 @@ def same_months_tiles(
                base_mmbtu, mmbtu, mmbtu / NULLIF(base_mmbtu, 0) - 1 AS mmbtu_change,
                base_cost_per_mmbtu, cost_per_mmbtu,
                cost_per_mmbtu / NULLIF(base_cost_per_mmbtu, 0) - 1 AS cost_change,
+               base_unpriced_mmbtu, base_unpriced_mmbtu / NULLIF(base_mmbtu, 0) AS base_unpriced_share,
+               unpriced_mmbtu, unpriced_mmbtu / NULLIF(mmbtu, 0) AS unpriced_share,
                CASE WHEN :same_plants THEN '' ELSE 'plants differ between years' END AS note
         FROM totals
     """
@@ -872,8 +880,11 @@ def same_months_plants(
 
     Columns: plant_id, plant_name, state, status ("included" = both years,
     "not_yet_reported" = `base_year` only, "new" = `year` only), base_spend,
-    base_mmbtu, spend and mmbtu (that plant's January–November M1 and M2;
-    mmbtu is 0 in a year it did not report).
+    base_mmbtu, base_unpriced_mmbtu, base_cost_per_mmbtu, spend, mmbtu,
+    unpriced_mmbtu and cost_per_mmbtu (that plant's January–November M1, M2,
+    energy with no cost reported, and M3). In a year a plant did not report,
+    spend and mmbtu are 0. Where it bought energy but reported no cost, spend
+    and cost per MMBtu are empty.
     """
     sql = f"""
         {_SAME_MONTHS_PLANTS}
@@ -881,10 +892,18 @@ def same_months_plants(
                CASE WHEN in_base AND in_year THEN 'included'
                     WHEN in_base THEN 'not_yet_reported'
                     ELSE 'new' END AS status,
-               base_spend, base_mmbtu, spend, mmbtu
+               -- Energy bought with no cost at all: spend is blank, not $0.
+               CASE WHEN base_mmbtu > 0 AND base_priced_mmbtu = 0 THEN NULL
+                    ELSE base_spend END AS base_spend,
+               base_mmbtu, base_unpriced_mmbtu,
+               base_spend / NULLIF(base_priced_mmbtu, 0) AS base_cost_per_mmbtu,
+               CASE WHEN mmbtu > 0 AND priced_mmbtu = 0 THEN NULL
+                    ELSE spend END AS spend,
+               mmbtu, unpriced_mmbtu,
+               spend / NULLIF(priced_mmbtu, 0) AS cost_per_mmbtu
         FROM by_plant AS b
         LEFT JOIN plant AS p ON p.plant_id = b.plant_id
-        ORDER BY base_spend DESC, spend DESC, b.plant_id
+        ORDER BY b.base_spend DESC, b.spend DESC, b.plant_id
     """
     return read_sql(engine, sql, _same_months_params(year, base_year, state, fuel))
 
