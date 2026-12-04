@@ -191,6 +191,15 @@ def test_ac11_page_names_2018_as_the_year_gas_overtook_coal():
     assert all(gas[y] > coal[y] for y in range(2018, 2025))
 
 
+@pytest.mark.parametrize("state, start", [("TX", 2015), (None, 2019)])
+def test_ac11_gas_already_ahead_is_not_called_an_overtake(engine, state, start):
+    """Gas was ahead in the first year chosen, so no year in the range is an overtake."""
+    assert metrics.gas_overtake_year(engine, start, 2024, state).empty
+    text = text_of(open_screen(start=str(start), state=state or "All"))
+    assert "overtook" not in text.lower(), "the page claims an overtake that did not happen"
+    assert lines_with(text, r"gas", r"led", r"every year"), "the page does not say gas led every year"
+
+
 def test_ac12_state_counts_where_gas_leads_coal_2015_and_2024():
     text = text_of(open_screen())
     assert lines_with(text, r"gas", r"\b19\b", r"\b33\b", r"\b49\b"), (

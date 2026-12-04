@@ -850,9 +850,8 @@ def gas_overtake_year(engine: sqlalchemy.Engine, start_year: int = 2015,
             FROM y
         )
         SELECT year, gas_share, coal_share
-        FROM r
-        WHERE ahead_since AND year > first_year  -- ahead from the start is no crossover
-        ORDER BY year LIMIT 1
+        FROM (SELECT * FROM r WHERE ahead_since ORDER BY year LIMIT 1) AS since
+        WHERE year > first_year  -- ahead from the start is no crossover
         """,
         {"a": start_year, "b": end_year, "state": state},
     )
