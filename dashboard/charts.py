@@ -61,6 +61,8 @@ def exact(value, kind: str, unit: str) -> str:
     unit "B": billions to three decimals ($53.889B, 20.891B); "M": millions
     to one decimal ($5,479.3M); "": three decimals ($2.699 per MMBtu).
     """
+    if kind == "percent":  # a share the spec checks to two decimals: 16.05%
+        return f"{float(value):.2%}"
     div, places = {"B": (1e9, 3), "M": (1e6, 1), "": (1, 3)}[unit]
     dollar = "$" if kind == "money" else ""
     sign = "-" if float(value) < 0 else ""
@@ -95,8 +97,14 @@ def kpi_row(tiles: list[dict]) -> None:
     change against the comparison, same kind, written to the same precision
     as the value) and "versus" (what it is compared with, such as "vs last
     year").
+
+    A tile with kind "text" shows its value as written ("1,046 of 1,192"),
+    and its delta, if any, as written too.
     """
     for column, tile in zip(st.columns(len(tiles)), tiles):
+        if tile["kind"] == "text":
+            column.metric(tile["label"], tile["value"], tile.get("delta"), delta_color="off")
+            continue
         delta = None
         if tile.get("delta") is not None:
             change = float(tile["delta"])

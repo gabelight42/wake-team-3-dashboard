@@ -18,7 +18,7 @@ st.set_page_config(page_title="Meridian Power fuel procurement", layout="wide")
 # or too slow (queries stop at 30 seconds).
 DATA_UNAVAILABLE = "We can't reach the data right now. Try again in a minute."
 
-SCREENS = ["1 Where the money goes"]
+SCREENS = ["1 Where the money goes", "3 Suppliers"]
 
 FIRST_YEAR = 2015
 PARTIAL_2025 = "2025 (Partial: Jan–Nov, preliminary)"
@@ -66,6 +66,40 @@ def load_state_fuel_ranking(year, state, fuel):
 @st.cache_data(ttl=600)
 def load_above_going_rate(year, state, fuel):
     return metrics.above_going_rate(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_supplier_share(year, state, fuel):
+    return metrics.supplier_share(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_unattributed(year, state, fuel):
+    return metrics.unattributed_energy(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_top5_by_fuel(year, state):
+    return metrics.top5_share_by_fuel(db.get_engine(), year, state)
+
+
+@st.cache_data(ttl=600)
+def load_concentration(start_year, end_year, state):
+    return metrics.supplier_concentration(db.get_engine(), start_year, end_year, state)
+
+
+@st.cache_data(ttl=600)
+def load_supply_at_risk(year, state, fuel):
+    return metrics.supply_at_risk(db.get_engine(), year, state, fuel)
+
+
+@st.cache_data(ttl=600)
+def load_single_supplier(year, state, fuel):
+    """Per fuel: plant-and-fuel pairs where one named supplier delivers over half, of all pairs."""
+    plants = metrics.single_supplier_plants(db.get_engine(), year, state, fuel)
+    return (plants.groupby("fuel")
+            .agg(over_half=("over_half", "sum"), pairs=("plant_id", "size"))
+            .reset_index())
 
 
 # ---------------------------------------------------------------- helpers
@@ -285,6 +319,197 @@ def screen_money() -> None:
         )
 
 
+# ---------------------------------------------------------------- Screen 3
+
+
+UNATTRIBUTED = "Unattributed spot gas"
+
+
+def energy(mmbtu: float) -> str:
+    """Energy at the spec's precision, in billions or millions: 18.951B, 988.3M."""
+    return charts.exact(mmbtu, "count", "B" if abs(mmbtu) >= 1e9 else "M")
+
+
+def signed(change: float, text: str) -> str:
+    """A tile comparison written as "+0.42% vs 2023"."""
+    return ("+" if change >= 0 else "-") + text
+
+
+def screen_suppliers() -> None:
+    year, state, fuel, words = year_state_fuel("s3")
+    unattributed = load_unattributed(year, state, fuel).iloc[0]
+    share = load_supplier_share(year, state, fuel)
+    if share.empty:
+        charts.nothing_to_show(f"named suppliers in {words}")
+        return
+
+    # Concentration by fuel: the selected year against the first year.
+    by_fuel = load_top5_by_fuel(year, state)
+    trend = load_concentration(FIRST_YEAR, year, state)
+    if fuel:
+        by_fuel = by_fuel[by_fuel["fuel"] == fuel]
+        trend = trend[trend["fuel"] == fuel]
+    now = trend[trend["year"] == year].set_index("fuel")
+    base = trend[trend["year"] == FIRST_YEAR].set_index("fuel")
+    compared = [f for f in now.index if f in base.index]
+    rose = [f for f in compared if now.at[f, "hhi"] > base.at[f, "hhi"]]
+    fewer = [f for f in compared if now.at[f, "n_suppliers"] < base.at[f, "n_suppliers"]]
+
+    risk = load_supply_at_risk(year, state, fuel)
+    single = load_single_supplier(year, state, fuel).set_index("fuel")
+    over, total_pairs = int(single["over_half"].sum()), int(single["pairs"].sum())
+    top_n = min(5, len(share))
+    top5 = share["share"].head(5).sum()
+    lead = share.iloc[0]
+    since = year > FIRST_YEAR
+
+    reliance = (f"{over:,} of {total_pairs:,} plant-and-fuel pairs get more than half "
+                "from one supplier")
+    if since:
+        charts.takeaway(f"Concentration rose for {len(rose)} of {len(compared)} fuels since "
+                        f"{FIRST_YEAR}, and {reliance}.")
+    else:
+        charts.takeaway(f"The top {top_n} named suppliers hold "
+                        f"{charts.exact(top5, 'percent', '')}, and {reliance}.")
+
+    # Tiles. Each against last year; 2025 is partial (Jan–Nov), so, as on
+    # Screen 1, its tiles show no change against a full 2024.
+    top5_delta = unattributed_delta = single_delta = None
+    if FIRST_YEAR < year < 2025:
+        versus = f"vs {year - 1}"
+        prior_top5 = load_supplier_share(year - 1, state, fuel)["share"].head(5).sum()
+        change = top5 - prior_top5
+        top5_delta = signed(change, f"{abs(change):.2%} {versus}")
+        prior_u = load_unattributed(year - 1, state, fuel).iloc[0]["unattributed_share"]
+        if pd.notna(prior_u) and pd.notna(unattributed["unattributed_share"]):
+            unattributed_delta = unattributed["unattributed_share"] - prior_u
+        prior_over = int(load_single_supplier(year - 1, state, fuel)["over_half"].sum())
+        single_delta = signed(over - prior_over, f"{abs(over - prior_over):,} {versus}")
+    charts.kpi_row([
+        {"label": f"Top-{top_n} supplier share", "kind": "text",
+         "value": charts.exact(top5, "percent", ""), "delta": top5_delta},
+        {"label": "Unattributed energy", "kind": "percent",
+         "value": unattributed["unattributed_share"] or 0,
+         "delta": unattributed_delta, "versus": f"vs {year - 1}"},
+        {"label": "Plants relying on one supplier", "kind": "text",
+         "value": f"{over:,} of {total_pairs:,}", "delta": single_delta},
+        {"label": f"Concentration up since {FIRST_YEAR}", "kind": "text",
+         "value": f"{len(rose)} of {len(compared)} fuels" if since else "Base year"},
+    ])
+
+    # Q7: who the top suppliers are. Unattributed has no supplier, so it is
+    # shown on its own line and never ranked (spec M7).
+    charts.headline(
+        f"The top {top_n} named suppliers hold {charts.exact(top5, 'percent', '')}, led by "
+        f"{lead['supplier']} ({charts.exact(lead['share'], 'percent', '')})",
+        f"Share of the {energy(unattributed['named_mmbtu'])} MMBtu delivered by named "
+        f"suppliers, {words}; top {min(10, len(share))} of {len(share):,} named suppliers. "
+        "Names are matched ignoring case, spacing and punctuation.",
+    )
+    top = share.head(10)
+    charts.show(charts.ranked_bar(top, "supplier", "share", kind="percent"))
+    st.markdown(charts.safe(
+        f"**{UNATTRIBUTED}** (no supplier named, so not ranked): "
+        f"{charts.fmt(unattributed['unattributed_share'] or 0, 'percent')} of all energy, "
+        f"{energy(unattributed['unattributed_mmbtu'])} of "
+        f"{energy(unattributed['total_mmbtu'])} MMBtu."
+    ))
+    table({
+        "Supplier": top["supplier"],
+        "Energy (MMBtu)": [energy(v) for v in top["mmbtu"]],
+        "Share of named energy": [charts.exact(v, "percent", "") for v in top["share"]],
+    })
+
+    # Q8: how concentrated each fuel is, and whether it is rising.
+    if len(now):
+        most = now["hhi"].idxmax()
+        n, score = int(now.at[most, "n_suppliers"]), now.at[most, "hhi"]
+        suppliers = f"{n} supplier" + ("" if n == 1 else "s")
+        lead_words = (f"is down to {suppliers}" if most in fewer
+                      else f"is the most concentrated, with {suppliers}")
+        charts.headline(
+            f"{FUEL_NAME[most]} {lead_words} (score {score:,.0f})",
+            "Concentration score (HHI): the sum of each named supplier's squared share of "
+            "that fuel's named energy, from 0 to 10,000; higher means fewer, larger "
+            f"suppliers. Unattributed is excluded. {FIRST_YEAR}–{year}, "
+            f"{state or 'all states'}.",
+        )
+        # Petroleum coke's score would flatten the other lines: with all fuels
+        # selected it stays in the table only (design.md Q8).
+        lines = trend if fuel else trend[trend["fuel"] != "petroleum_coke"]
+        if len(lines):
+            lines = lines.assign(name=lines["fuel"].map(FUEL_NAME))
+            rise = (now["hhi"] - base["hhi"]).reindex(lines["fuel"].unique()).dropna()
+            focus = FUEL_NAME[rise.idxmax()] if len(rise) else None
+            charts.show(charts.trend_line(lines, "year", "hhi", kind="count",
+                                          series="name", highlight=focus))
+            if not fuel and "petroleum_coke" in now.index:
+                st.caption(f"Petroleum coke (score {now.at['petroleum_coke', 'hhi']:,.0f}) "
+                           "is in the table, not the chart: its score would flatten the "
+                           "other lines.")
+        if fewer:
+            changes = [f"{FUEL_NAME[f].lower()} ({int(base.at[f, 'n_suppliers'])} → "
+                       f"{int(now.at[f, 'n_suppliers'])})" for f in fewer]
+            st.caption(f"Named suppliers fell between {FIRST_YEAR} and {year} for "
+                       f"{listed(changes)}.")
+        top5_of = by_fuel.set_index("fuel")["top5_share"]
+        rows = {"Fuel": [FUEL_NAME[f] for f in now.index],
+                "Top-5 share": [charts.fmt(top5_of.get(f, 0), "percent") for f in now.index]}
+        if since:
+            rows[f"Score {FIRST_YEAR}"] = [
+                f"{base.at[f, 'hhi']:,.0f}" if f in base.index else "–" for f in now.index]
+        rows[f"Score {year}"] = [f"{now.at[f, 'hhi']:,.0f}" for f in now.index]
+        rows["Named suppliers"] = [
+            f"{int(base.at[f, 'n_suppliers'])} → {int(now.at[f, 'n_suppliers'])}"
+            if since and f in base.index else f"{int(now.at[f, 'n_suppliers'])}"
+            for f in now.index]
+        table(rows)
+        few = [f"{FUEL_NAME[f].lower()} has only {int(now.at[f, 'n_suppliers'])} supplier"
+               + ("" if now.at[f, "n_suppliers"] == 1 else "s")
+               for f in now.index if now.at[f, "n_suppliers"] <= 5]
+        if few:
+            st.caption(f"The top-5 share is 100% where a fuel has five suppliers or fewer: "
+                       f"{listed(few)}.")
+
+    # Q9: what is exposed if each fuel's largest supplier had a bad year.
+    risk = risk.assign(name=risk["fuel"].map(FUEL_NAME))
+    worst = risk.loc[risk["mmbtu"].idxmax()]
+    charts.headline(
+        f"If {worst['supplier']} had a bad year, {energy(worst['mmbtu'])} MMBtu and "
+        f"{charts.exact(worst['spend'], 'money', 'M')} of {worst['name'].lower()} is exposed",
+        f"Each fuel's largest named supplier by MMBtu, {words}: the energy it delivered and "
+        "its spend (priced deliveries). A plant relies on one supplier when one named "
+        "supplier delivers more than half of that plant's named energy for the fuel; this "
+        "excludes Unattributed energy. Exposure only: the data shows who delivered, not "
+        "who else could have.",
+    )
+
+    def relying(f):
+        if f not in single.index:
+            return "–"
+        return f"{int(single.at[f, 'over_half'])} of {int(single.at[f, 'pairs'])}"
+
+    table({
+        "Fuel": risk["name"],
+        "Largest supplier": risk["supplier"],
+        "Energy (MMBtu)": [energy(v) for v in risk["mmbtu"]],
+        "Spend": [charts.exact(v, "money", "M") for v in risk["spend"]],
+        "Plants relying on one supplier": [relying(f) for f in risk["fuel"]],
+    })
+
+    charts.missing_data(
+        f"{UNATTRIBUTED} is {charts.fmt(unattributed['unattributed_share'] or 0, 'percent')} "
+        f"of energy ({energy(unattributed['unattributed_mmbtu'])} MMBtu) and names no "
+        "supplier, so it is left out of every ranking and score. Similar supplier names "
+        "(a company and its subsidiaries) are not merged."
+    )
+    charts.change_box(
+        "bring in a second supplier at plants that rely on one, starting with "
+        f"{worst['name'].lower()} ({relying(worst['fuel'])} plants), where "
+        f"{worst['supplier']} alone delivered {energy(worst['mmbtu'])} MMBtu."
+    )
+
+
 # ---------------------------------------------------------------- page
 
 # The first query also opens the connection: if either fails, say so plainly
@@ -296,6 +521,6 @@ except Exception:
     st.error(DATA_UNAVAILABLE)
     st.stop()
 
-PAGES = dict(zip(SCREENS, [screen_money]))
+PAGES = dict(zip(SCREENS, [screen_money, screen_suppliers]))
 choice = st.sidebar.radio("Screen", SCREENS, key="screen")
 PAGES[choice]()
