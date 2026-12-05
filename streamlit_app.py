@@ -926,7 +926,7 @@ def per_mwh(value) -> str:
     return f"${float(value):,.2f}"
 
 
-def pct_change(end, start) -> str:
+def percent_change(end, start) -> str:
     return f"{float(end) / float(start) - 1:+.1%}"
 
 
@@ -945,6 +945,15 @@ def up_or_down(index: float) -> str:
 
 def rose_or_fell(change: float) -> str:
     return "rose" if change >= 0 else "fell"
+
+
+def fall_rate(falls: pd.DataFrame, state: str | None) -> tuple[int, int, float | None]:
+    """Years customer price also fell, years fuel cost fell, and their ratio (None if
+    fuel cost never fell), for one state or for all states added up."""
+    if state:
+        falls = falls[falls["state"] == state]
+    fell, both = int(falls["fuel_falls"].sum()), int(falls["both_fall"].sum())
+    return both, fell, (both / fell if fell else None)
 
 
 def screen_fuel_vs_price() -> None:
@@ -991,19 +1000,10 @@ def screen_fuel_vs_price() -> None:
 
     scored = scores.dropna(subset=["correlation"])
     together = int((scored["correlation"] > 0).sum())
-    fell = int(falls["fuel_falls"].sum())
-    both = int(falls["both_fall"].sum())
-    rate = both / fell if fell else None
-    if state:
-        own = falls[falls["state"] == state]
-        if len(own) and own["fuel_falls"].iloc[0]:
-            fell, both = int(own["fuel_falls"].iloc[0]), int(own["both_fall"].iloc[0])
-            rate = both / fell
-        else:
-            rate = None
+    both, fell, rate = fall_rate(falls, state)
 
     # The takeaway.
-    price_pct, fuel_pct = pct_change(price_end, price_start), pct_change(fuel_end, fuel_start)
+    price_pct, fuel_pct = percent_change(price_end, price_start), percent_change(fuel_end, fuel_start)
     gap = abs((price_end / price_start) - (fuel_end / fuel_start))
     apart = "have moved apart" if gap > 0.05 else "have moved roughly in step"
     where = f" in {state}" if state else ""
@@ -1036,7 +1036,7 @@ def screen_fuel_vs_price() -> None:
                       "value": f"{together} of {len(scored)}", "delta": "positive score"})
     charts.kpi_row(tiles)
 
-    index_chart(lines, fuel_idx, price_idx, whose, start, end, filters)
+    index_chart(lines, fuel_idx, price_idx, state, whose, start, filters)
     if not state:  # the ranking and the fall-together table compare states
         move_together(scored, scores, start, end, filters)
         fall_together_section(falls, both, fell, rate, start, end, filters)
@@ -1045,10 +1045,15 @@ def screen_fuel_vs_price() -> None:
             f"When fuel cost fell in {state}, customer price also fell {percent(rate)} "
             "of the time", f"In {both} of {fell} years where fuel cost fell, {filters}.")
 
-    # States the lines and scores leave out.
-    complete = set(by_state["state"])
-    no_fuel = sorted(customer_states - set(scores["state"]))
-    incomplete = sorted((customer_states & set(scores["state"])) - complete)
+    charts.missing_data(fuel_price_left_out(customer_states, set(scores["state"]),
+                                            set(by_state["state"]), start, end, state))
+    charts.change_box(fuel_price_change(price_idx, fuel_idx, rate, whose, start))
+
+
+def fuel_price_left_out(customer_states, fuel_states, complete, start, end, state) -> str:
+    """Screen 5's missing-data line: the states the lines and scores leave out, and why."""
+    no_fuel = sorted(customer_states - fuel_states)
+    incomplete = sorted((customer_states & fuel_states) - complete)
     revenue = load_revenue_left_out(end, state)
     parts = []
     if no_fuel:
@@ -1062,10 +1067,13 @@ def screen_fuel_vs_price() -> None:
         parts.append(f"customer prices use bundled service only, leaving out about "
                      f"{percent(revenue['share'])} of revenue in {end}")
     parts.append("no 2025, because customer data ends in 2024")
-    charts.missing_data("; ".join(parts) + ".")
+    return "; ".join(parts) + "."
 
+
+def fuel_price_change(price_idx, fuel_idx, rate, whose, start) -> str:
+    """Screen 5's "What we'd change & why", built from the figures shown above it."""
     only = "only " if rate is not None and rate < 0.5 else ""
-    charts.change_box(
+    return (
         "don't point to fuel when explaining price rises: customer prices are "
         f"{up_or_down(price_idx)} since {start} against {up_or_down(fuel_idx)} for fuel cost "
         f"({whose})"
@@ -1073,15 +1081,14 @@ def screen_fuel_vs_price() -> None:
            if rate is not None else "."))
 
 
-def index_chart(lines, fuel_idx, price_idx, whose, start, end, filters) -> None:
+def index_chart(lines, fuel_idx, price_idx, state, whose, start, filters) -> None:
     """Q13: fuel cost and customer price as an index, start year = 100."""
+    median = "" if state else (" with both measures in every year (the middle state is "
+                               "the median, taken year by year)")
     charts.headline(
         f"Customer price index reached {index_line(price_idx)} against "
         f"{index_line(fuel_idx)} for fuel cost",
-        f"Index, {start} = 100, for {whose} with both measures in every year "
-        f"(the middle state is the median, taken year by year). {filters}."
-        if whose.startswith("the middle") else
-        f"Index, {start} = 100, for {whose}. {filters}.")
+        f"Index, {start} = 100, for {whose}{median}. {filters}.")
     long = (lines.rename(columns={"fuel_index": FUEL_LINE, "price_index": PRICE_LINE})
             .reset_index().melt(id_vars="year", var_name="line", value_name="index"))
     charts.show(charts.trend_line(long, "year", "index", kind="index", series="line",
